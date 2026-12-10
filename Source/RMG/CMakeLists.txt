@@ -97,7 +97,12 @@ if (RMG_XR)
     )
 endif(RMG_XR)
 
-if (UPDATER)
+if (UPDATER AND WIN32)
+    list(APPEND RMG_SOURCES UserInterface/PortableUpdate.cpp)
+    if (XRM64_UPDATER_REHEARSAL)
+        add_definitions(-DXRM64_UPDATER_REHEARSAL)
+    endif()
+elseif (UPDATER)
     list(APPEND RMG_SOURCES
         UserInterface/Dialog/Update/UpdateDialog.cpp
         UserInterface/Dialog/Update/UpdateDialog.ui

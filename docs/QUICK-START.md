@@ -4,6 +4,10 @@
 2. Select **Start ROM** to open a game or **Add game folder** to browse your library.
 3. For headset play, connect your headset to the PC and start its OpenXR runtime. Go to **VR Settings → Display** and choose a **Play mode**.
 
+XRM64 checks for updates when it opens. When an update is available, it shows
+the download and restarts after installation. Choose **Later** to skip it for
+this session or change the automatic update setting under **Settings → Interface**.
+
 | Play mode | What you see |
 | --- | --- |
 | **Flat (no headset)** | Normal desktop view |

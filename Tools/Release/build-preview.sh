@@ -8,7 +8,7 @@ STAGE="$ROOT/Build/Release/Windows-stage"
 cmake -S "$ROOT" -B "$BUILD" -G 'MSYS Makefiles' \
   -DCMAKE_BUILD_TYPE=Release -DRMG_XR=ON -DPORTABLE_INSTALL=ON \
   -DXRM64_VERSION="$(tr -d '\r\n' < "$ROOT/VERSION")" \
-  -DUPDATER=OFF -DVRU=OFF -DUSE_ANGRYLION=OFF -DUSE_CCACHE=OFF
+  -DUPDATER=ON -DXRM64_UPDATER_REHEARSAL=OFF -DVRU=OFF -DUSE_ANGRYLION=OFF -DUSE_CCACHE=OFF
 cmake --build "$BUILD" --parallel "${RMGXR_JOBS:-6}"
 cmake --install "$BUILD" --prefix "$STAGE" --strip
 echo "Staged preview: $STAGE/Bin/Release"

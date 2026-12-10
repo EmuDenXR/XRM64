@@ -17,7 +17,7 @@ Extract the Windows ZIP and open **XRM64.exe**. Headset modes use a PC OpenXR ru
 
 No games are included. Bring your own game files.
 
-[Releases](https://github.com/EmuDenXR/XRM64/releases/tag/v0.1.0-preview.2) · [Quick Start](docs/QUICK-START.md) · [Compatibility](docs/release/COMPATIBILITY.md) · [Build from source](docs/BUILD-WINDOWS.md)
+[Releases](https://github.com/EmuDenXR/XRM64/releases) · [Quick Start](docs/QUICK-START.md) · [Compatibility](docs/release/COMPATIBILITY.md) · [Build from source](docs/BUILD-WINDOWS.md)
 
 ## Report a problem
 

@@ -15,6 +15,7 @@
 #include "String.hpp"
 #include "Error.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 
@@ -472,6 +473,7 @@ CORE_EXPORT bool CoreUnzip(std::filesystem::path file, std::filesystem::path pat
 
     if (unzGetGlobalInfo(zipFile, &zipInfo) != UNZ_OK)
     {
+        unzClose(zipFile);
         error = "CoreUnzip: unzGetGlobalInfo Failed!";
         CoreSetError(error);
         return false;
@@ -492,7 +494,25 @@ CORE_EXPORT bool CoreUnzip(std::filesystem::path file, std::filesystem::path pat
             return false;
         }
 
-        fileNamePath = fileName;
+        const std::string name(fileName, std::min<std::size_t>(fileInfo.size_filename, sizeof(fileName)));
+        if (fileInfo.size_filename >= sizeof(fileName) || name.find('\0') != std::string::npos ||
+            name.find(':') != std::string::npos || name.find('\\') != std::string::npos)
+        {
+            unzClose(zipFile);
+            CoreSetError("CoreUnzip: invalid archive path");
+            return false;
+        }
+        fileNamePath = name;
+        if (fileNamePath.is_absolute() || fileNamePath.has_root_name() ||
+            std::any_of(fileNamePath.begin(), fileNamePath.end(), [](const auto& part) {
+                return part == ".." || part == "." ||
+                       (!part.empty() && (part.native().back() == '.' || part.native().back() == ' '));
+            }))
+        {
+            unzClose(zipFile);
+            CoreSetError("CoreUnzip: archive path must stay inside the output folder");
+            return false;
+        }
         targetPath   = path;
         targetPath   += "/";
         targetPath   += fileName;
@@ -552,7 +572,13 @@ CORE_EXPORT bool CoreUnzip(std::filesystem::path file, std::filesystem::path pat
             } while (bytes_read > 0);
 
             outputStream.close();
-            unzCloseCurrentFile(zipFile);
+            const auto crc = unzCloseCurrentFile(zipFile);
+            if (!outputStream || crc != UNZ_OK)
+            {
+                unzClose(zipFile);
+                CoreSetError("CoreUnzip: extraction or checksum failed");
+                return false;
+            }
         }
 
         // break when we've iterated over all entries

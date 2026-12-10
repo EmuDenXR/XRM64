@@ -14,7 +14,7 @@
 #include "Dialog/Cheats/CheatsDialog.hpp"
 #include "Dialog/SettingsDialog.hpp"
 #include "Dialog/RomInfoDialog.hpp"
-#ifdef UPDATER
+#if defined(UPDATER) && !defined(_WIN32)
 #include "UserInterface/Dialog/Update/DownloadUpdateDialog.hpp"
 #include "UserInterface/Dialog/Update/InstallUpdateDialog.hpp"
 #include "UserInterface/Dialog/Update/UpdateDialog.hpp"
@@ -38,6 +38,7 @@
 #endif
 
 #ifdef UPDATER
+#include <QJsonArray>
 #include <QNetworkAccessManager>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -122,6 +123,9 @@ bool MainWindow::Init(QApplication* app, bool showUI, bool launchROM)
     this->updateActions(false, false);
 
 #ifdef UPDATER
+#ifdef _WIN32
+    if (showUI)
+#endif
     this->checkForUpdates(true, false);
 #else
     this->action_Help_Update->setVisible(false);
@@ -1380,6 +1384,28 @@ void MainWindow::connectActionSignals(void)
 #ifdef UPDATER
 void MainWindow::checkForUpdates(bool silent, bool force)
 {
+#ifdef _WIN32
+    if (checkingOrInstallingUpdate || (!force && !CoreSettingsGetBoolValue(SettingsID::GUI_CheckForUpdates)) ||
+        !CoreGetPortableDirectoryMode())
+        return;
+    if (pendingUpdate) {
+        pendingUpdateForced |= force;
+        installPendingUpdate();
+        return;
+    }
+    const auto feed = PortableUpdate::ReleaseFeed();
+    if (feed.isEmpty()) return;
+    checkingOrInstallingUpdate = true;
+    ui_SilentUpdateCheck = silent;
+    auto* manager = new QNetworkAccessManager(this);
+    manager->setTransferTimeout(15000);
+    QNetworkRequest request(feed);
+    request.setRawHeader("User-Agent", "XRM64 Windows updater");
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    connect(manager, &QNetworkAccessManager::finished, this, &MainWindow::on_networkAccessManager_Finished);
+    manager->get(request);
+#else
     if (!force && !CoreSettingsGetBoolValue(SettingsID::GUI_CheckForUpdates))
     {
         return;
@@ -1416,7 +1442,33 @@ void MainWindow::checkForUpdates(bool silent, bool force)
     connect(networkAccessManager, &QNetworkAccessManager::finished, this, &MainWindow::on_networkAccessManager_Finished);
     networkAccessManager->setTransferTimeout(15000);
     networkAccessManager->get(QNetworkRequest(QUrl("https://api.github.com/repos/Drm1986/XRMG64/releases/latest")));
+#endif
 }
+
+#ifdef _WIN32
+void MainWindow::installPendingUpdate()
+{
+    if (!pendingUpdate || checkingOrInstallingUpdate || !emulationThread ||
+        emulationThread->isRunning() || ui_NoSwitchToRomBrowser)
+        return;
+    if (!pendingUpdateForced && !CoreSettingsGetBoolValue(SettingsID::GUI_CheckForUpdates)) {
+        pendingUpdate.reset();
+        return;
+    }
+    if (QApplication::activeModalWidget()) {
+        QTimer::singleShot(2000, this, &MainWindow::installPendingUpdate);
+        return;
+    }
+    const auto release = *pendingUpdate;
+    pendingUpdate.reset();
+    checkingOrInstallingUpdate = true;
+    if (PortableUpdate::DownloadAndSchedule(this, release)) {
+        close();
+        return;
+    }
+    checkingOrInstallingUpdate = false;
+}
+#endif
 #endif // UPDATER
 
 #ifdef NETPLAY
@@ -1660,6 +1712,24 @@ void MainWindow::on_QGuiApplication_applicationStateChanged(Qt::ApplicationState
 #ifdef UPDATER
 void MainWindow::on_networkAccessManager_Finished(QNetworkReply* reply)
 {
+#ifdef _WIN32
+    checkingOrInstallingUpdate = false;
+    const auto error = reply->error();
+    const auto message = reply->errorString();
+    const auto data = QJsonDocument::fromJson(reply->readAll());
+    reply->manager()->deleteLater();
+    if (error != QNetworkReply::NoError || !data.isArray()) {
+        if (!ui_SilentUpdateCheck) showErrorMessage("Could not check for updates", message);
+        return;
+    }
+    pendingUpdate = PortableUpdate::NewestRelease(data.array(), QString::fromStdString(CoreGetVersion()));
+    pendingUpdateForced = !ui_SilentUpdateCheck;
+    if (pendingUpdate) {
+        QTimer::singleShot(0, this, &MainWindow::installPendingUpdate);
+    } else if (!ui_SilentUpdateCheck) {
+        QtMessageBox::Info(this, "No newer XRM64 update is available.");
+    }
+#else
     if (reply->error())
     {
         if (!this->ui_SilentUpdateCheck)
@@ -1715,6 +1785,7 @@ void MainWindow::on_networkAccessManager_Finished(QNetworkReply* reply)
         return;
     }
 #endif // APPIMAGE_UPDATER
+#endif // _WIN32
 }
 #endif // UPDATER
 
@@ -2337,6 +2408,10 @@ void MainWindow::on_Emulation_Finished(bool ret, QString error)
 
     // always refresh UI
     this->updateUI(false, false);
+
+#if defined(UPDATER) && defined(_WIN32)
+    QTimer::singleShot(100, this, &MainWindow::installPendingUpdate);
+#endif
 
     // show error message to the user
     // after switching back to the ROM browser

@@ -29,6 +29,9 @@
 
 #ifdef UPDATER
 #include <QNetworkReply>
+#ifdef _WIN32
+#include "PortableUpdate.hpp"
+#endif
 #endif // UPDATER
 #include <QGuiApplication>
 #include <QStackedWidget>
@@ -171,6 +174,12 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
 
 #ifdef UPDATER
     void checkForUpdates(bool silent, bool force);
+#ifdef _WIN32
+    void installPendingUpdate();
+    std::optional<PortableUpdate::Release> pendingUpdate;
+    bool checkingOrInstallingUpdate = false;
+    bool pendingUpdateForced = false;
+#endif
 #endif // UPDATER
 
 #ifdef NETPLAY

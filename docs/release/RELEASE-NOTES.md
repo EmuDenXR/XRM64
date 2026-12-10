@@ -1,12 +1,7 @@
-# XRM64 0.1.0-preview.2
+# XRM64 2.0.1
 
-Windows x64 preview with native VR, mixed reality, 2D theater, OpenXR 3D window and standalone SBS.
+XRM64 now checks for Windows updates at startup and installs them automatically. You can turn this off in **Settings → Interface**.
 
-- Adjust VR resolution from 50% to 150% of the OpenXR runtime recommendation. Save the scale per game.
-- Adjust the world, HUD and background and save per-game layouts.
-- Play and edit the scene with Quest Touch controllers. Save custom bindings per game.
-- Preview and save individual rendering adjustments in Shader Hunter.
-
-Extract the Windows ZIP and open **XRM64.exe**. No games are included. Compatibility varies by game and scene.
+If you use Preview 2, download the Windows ZIP once and extract it into your existing XRM64 folder. Then open **XRM64.exe**. Your saves, settings and profiles stay in place.
 
 [Quick Start](../QUICK-START.md)

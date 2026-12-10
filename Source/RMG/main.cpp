@@ -8,6 +8,10 @@
  *  along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 #include <UserInterface/MainWindow.hpp>
+#if defined(_WIN32) && defined(UPDATER)
+#include "UserInterface/PortableUpdate.hpp"
+#include <QTimer>
+#endif
 #if defined(_WIN32) && defined(PORTABLE_INSTALL) && defined(RMG_XR)
 #include "XR/PortableRendererDefaults.hpp"
 #endif
@@ -18,6 +22,7 @@
 #include <QDir>
 
 #include <iostream>
+#include <string_view>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -129,6 +134,13 @@ static void signal_handler(int sig)
 
 int main(int argc, char **argv)
 {
+#if defined(_WIN32) && defined(UPDATER)
+    if (argc == 4 && std::string_view(argv[1]) == "--xrm64-apply-update")
+    {
+        QCoreApplication updater(argc, argv);
+        return PortableUpdate::HandleStartup(updater.arguments()).value_or(1);
+    }
+#endif
     // install message handler
     qInstallMessageHandler(message_handler);
 
@@ -183,6 +195,9 @@ int main(int argc, char **argv)
 #endif
 
     QApplication app(argc, argv);
+#if defined(_WIN32) && defined(UPDATER)
+    QTimer::singleShot(1500, &app, &PortableUpdate::CleanupCompletedUpdate);
+#endif
 #if defined(_WIN32) && defined(PORTABLE_INSTALL) && defined(RMG_XR)
     XR::ApplyPortableRendererDefaults(app.applicationDirPath());
 #endif

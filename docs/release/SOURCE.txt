@@ -1,11 +1,11 @@
-XRM64 0.1.0-preview.2 - source and licenses
+XRM64 2.0.1 - source and licenses
 
 The application source and build instructions accompany this package in:
-  XRM64-0.1.0-preview.2-Source.zip
+  XRM64-2.0.1-Source.zip
 
 The exact-version runtime dependency sources, patches and package build recipes
 accompany it in:
-  XRM64-0.1.0-preview.2-Dependency-Sources.zip
+  XRM64-2.0.1-Dependency-Sources.zip
 
 Use Tools/Release/build-preview.sh in the application source to rebuild this
 preview. Runtime package versions are listed in licenses/RUNTIME-PACKAGES.json.
@@ -14,7 +14,7 @@ The source snapshot includes the application's XR modifications and upstream
 components. See LICENSE, third-party notices and the original copyright headers.
 
 This preview omits the optional Vosk microphone/voice-recognition module and
-the optional angrylion plugin. The upstream automatic updater is disabled.
+the optional angrylion plugin. The Windows updater uses XRM64's GitHub releases.
 
 Qt and other LGPL libraries are dynamically linked. Their licenses permit
 replacement with compatible modified versions and the reverse engineering
