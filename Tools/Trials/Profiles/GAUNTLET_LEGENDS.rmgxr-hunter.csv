@@ -1,0 +1,4 @@
+# rmgxr-hunter-profile enabled=1
+schema,scope,key,mode,distance,scale,offset_x,offset_y,opacity,enabled,label
+1.06B,1,f173a2cda354c291,8,2.5,1,0,0,1,1,"Compass frame - source verified"
+1.06B,1,50ee4e42910b093e,8,2.5,1,0,0,1,1,"Compass N - source verified"

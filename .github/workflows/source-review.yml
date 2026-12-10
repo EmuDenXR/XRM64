@@ -1,0 +1,36 @@
+name: Source review
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-policies:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-openxr-sdk
+      - name: CPU policy fixtures
+        shell: msys2 {0}
+        run: python Tests/XR/run.py --keep-going
+      - name: Capture family and publication guard tests
+        shell: msys2 {0}
+        run: |
+          python Tests/XR/test_family_report.py
+          python Tests/XR/test_publication_audit.py
+      - name: Source and reachable history audit
+        shell: msys2 {0}
+        run: python Tools/Release/audit_publication.py --history --output Tests/XR/results/publication.json

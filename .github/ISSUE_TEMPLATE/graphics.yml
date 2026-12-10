@@ -1,0 +1,32 @@
+name: Graphics problem
+description: Missing, misplaced or flickering graphics
+body:
+  - type: input
+    id: version
+    attributes:
+      label: App version
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and region
+    validations:
+      required: true
+  - type: textarea
+    id: scene
+    attributes:
+      label: What happens?
+      description: Describe the problem and how to reproduce it. Is it also visible in the normal desktop view?
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Headset and display mode
+      description: Include your OpenXR runtime and whether you use VR, MR or SBS.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshot or recording
+      description: Add an image or short recording if useful. Do not upload game files.

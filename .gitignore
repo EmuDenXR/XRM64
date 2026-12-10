@@ -1,0 +1,59 @@
+# CMake build directory
+Build/
+Bin/
+# Clangd cache
+.cache/
+# Archlinux Package
+Package/ArchLinux/pkg/
+Package/ArchLinux/rmg/
+Package/ArchLinux/src/
+Package/ArchLinux/*.pkg.*
+# Fedora Package
+Package/Fedora/*.rpm
+Package/Fedora/*.tar.gz
+Package/Fedora/results_*/
+# Clangd compile_commands.json
+compile_commands.json
+# AppImage
+squashfs-root
+*.AppImage
+Package/AppImage/appimagetool
+Package/AppImage/lib4bin
+Package/AppImage/sharun
+# 3rdParty Build
+Source/3rdParty/mupen64plus-core/src/asm_defines/asm_defines_gas.h
+Source/3rdParty/mupen64plus-core/src/asm_defines/asm_defines_nasm.h
+# Local data and diagnostics (never publish)
+outputs/
+CrashDumps/
+Tools/MilestoneArchive/
+Tools/Transfer-*/
+**/diagnostics/
+**/RenderTraces/
+**/__pycache__/
+**/.vs/
+*.pyc
+*.user
+*.suo
+*.log
+*.dmp
+*.z64
+*.n64
+*.v64
+*.rom
+*.sav
+*.sra
+*.eep
+*.mpk
+*.st[0-9]
+.env
+.env.*
+*.pem
+*.key
+Tests/XR/results/
+
+# Generated Android packages and texture caches
+*.apk
+*.aab
+*.hts
+*.htc

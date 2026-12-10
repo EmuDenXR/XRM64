@@ -1,0 +1,93 @@
+"""Exercise the actual gDPFullSync body with a deferred-write/lifetime model.
+
+This checks CPU submission/readback ordering, not GPU accuracy or ROM scoring.
+The previous ordering must fail the same fixture (negative control).
+"""
+from pathlib import Path
+import os
+import subprocess
+
+root = Path(__file__).resolve().parents[2]
+source = root / 'Source/3rdParty/mupen64plus-video-GLideN64/src/gDP.cpp'
+text = source.read_text()
+start = text.index('void gDPFullSync()')
+end = text.index('\nvoid gDPTileSync()', start)
+body = text[start:end]
+out = root / 'Tests/XR/results'
+out.mkdir(exist_ok=True)
+fixture = r'''
+#include <cstdint>
+#include <iostream>
+#include <vector>
+#include "@PROBEHEADER@"
+using u32=uint32_t;
+std::uint8_t ram[256]{},*RDRAM=ram;u32 RDRAMSize=255;
+namespace Config { enum {ctDisable=0,ctSync=1,cdDisable=0}; }
+struct { struct {int copyAuxToRDRAM=0,copyToRDRAM=1,copyDepthToRDRAM=1;} frameBufferEmulation; struct{unsigned hacks=0;}generalEmulation; } config;
+constexpr unsigned hack_subscreen=64;
+struct {struct{u32 address=0;}colorImage;}gDP;
+struct {bool LLE=false;}RSP;
+namespace FBInfo {struct {bool supported=false;bool isSupported(){return supported;}}fbInfo;}
+unsigned failures=0; bool pending=true,alive=true;int pixels=0,readPixelsValue=-1;
+unsigned flushes=0,interrupts=0,colorCopies=0,depthCopies=0,auxCopies=0;
+std::vector<int> events;
+void check(bool ok){if(!ok)++failures;}
+struct FrameBuffer{void copyDepthTexture(){check(!pending);events.push_back(5);}bool isAuxiliary(){return false;}}buffer;
+struct Buffers{
+ void copyAux(){check(alive&&!pending);readPixelsValue=pixels;++auxCopies;events.push_back(2);}
+ void removeAux(){check(!pending);alive=false;events.push_back(3);}
+ void updateCurrentBufferEndAddress(){check(!pending);events.push_back(4);}
+ FrameBuffer* getCurrent(){return alive?&buffer:nullptr;}
+}buffers;
+Buffers&frameBufferList(){return buffers;}
+struct Drawer{void flush(){check(alive);pending=false;pixels=42;++flushes;events.push_back(0);}
+ void dropRenderState(){check(!pending);events.push_back(1);}}drawer;
+struct Window{Drawer&getDrawer(){return drawer;}}window;
+Window&dwnd(){return window;}
+void FrameBuffer_CopyToRDRAM(u32,bool sync){check(!pending&&sync);++colorCopies;events.push_back(6);}
+void FrameBuffer_CopyDepthBuffer(u32){check(!pending);++depthCopies;events.push_back(7);}
+u32 mi=0,dpc=0xffffffff;
+struct{u32*MI_INTR=&mi;u32*DPC_STATUS=&dpc;}REG;
+constexpr u32 MI_INTR_DP=0x20;
+void CheckInterrupts(){check(!pending);check((mi&MI_INTR_DP)!=0);++interrupts;events.push_back(8);}
+#define DebugMsg(...) ((void)0)
+#define LOG(...) ((void)0)
+@BODY@
+void reset(){pending=true;alive=true;pixels=0;readPixelsValue=-1;events.clear();mi=0;dpc=0xffffffff;}
+int main(){
+ config.frameBufferEmulation.copyAuxToRDRAM=1;
+ reset();gDPFullSync();
+ check(readPixelsValue==42);check(events==std::vector<int>({0,1,2,3,4,8}));
+ config.frameBufferEmulation.copyAuxToRDRAM=0;RSP.LLE=true;
+ reset();gDPFullSync();
+ check(events==std::vector<int>({0,1,4,5,6,7,8}));
+ FBInfo::fbInfo.supported=true;
+ reset();gDPFullSync();
+ check(events==std::vector<int>({0,1,4,5,8}));
+ check(flushes==3&&interrupts==3&&auxCopies==1&&colorCopies==1&&depthCopies==1);
+ check((dpc&(0x020|0x040|0x008))==0);
+ std::cout<<"failures="<<failures<<"\n";
+ return failures?1:0;
+}
+'''
+env = dict(os.environ)
+env['PATH'] = 'C:/msys64/ucrt64/bin;C:/msys64/usr/bin;' + env['PATH']
+old_order = '''\tif (config.frameBufferEmulation.copyAuxToRDRAM != 0) {
+\t\tframeBufferList().copyAux();
+\t\tframeBufferList().removeAux();
+\t}
+\tdwnd().getDrawer().flush();
+\tdwnd().getDrawer().dropRenderState();'''
+begin = body.index('\t// Submit deferred source texrects')
+finish = body.index('\n\tframeBufferList().updateCurrentBufferEndAddress();', begin)
+previous = body[:begin] + old_order + '\n' + body[finish:]
+for label, implementation, expected in [('fixed', body, 0), ('previous', previous, 1)]:
+    cpp = out / f'fullsync_order_{label}.cpp'
+    exe = out / f'fullsync_order_{label}.exe'
+    cpp.write_text(fixture.replace('@BODY@', implementation).replace('@PROBEHEADER@',
+        (root / 'Source/3rdParty/RMGXRDiagnostics/TinyCopyProbe.h').as_posix()))
+    subprocess.run(['g++', '-std=c++17', str(cpp), '-o', str(exe)], env=env, check=True)
+    result = subprocess.run([str(exe)], env=env, capture_output=True, text=True)
+    print(label, result.stdout.strip(), flush=True)
+    assert result.returncode == expected, result.stderr
+print('PASS: production FullSync ordering and failing previous-order control')

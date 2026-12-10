@@ -1,0 +1,15 @@
+Vosk API
+Copyright 2020-2021 Alpha Cephei Inc.
+Licensed under the Apache License, Version 2.0; see COPYING.
+Upstream: https://github.com/alphacep/vosk-api
+The bundled prebuilt API binaries were obtained by the upstream RMG project from:
+https://github.com/Rosalie241/vosk-api/releases/tag/binary-e4fb947
+
+vosk-model-small-en-us-0.15
+Copyright 2020 Alpha Cephei Inc.
+The upstream model catalogue identifies this model as Apache License 2.0.
+Source and model catalogue: https://alphacephei.com/vosk/models
+The model archive also contains its original README.
+
+These notices describe the API and model. Additional dependencies incorporated
+into a prebuilt API library retain their own license terms and notices.

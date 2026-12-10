@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.drm1986.xrmg64.quest" android:versionCode="4" android:versionName="0.2.2-capture-alpha">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="32" />
+  <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true" />
+  <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+  <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
+  <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
+  <application android:label="XRMG64 Quest Alpha" android:hasCode="false" android:debuggable="true" android:allowBackup="false" android:extractNativeLibs="true">
+    <meta-data android:name="com.oculus.supportedDevices" android:value="quest3|quest3s" />
+    <meta-data android:name="com.oculus.intent.category.VR" android:value="vr_only" />
+    <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density">
+      <meta-data android:name="android.app.lib_name" android:value="xrmg64-quest" />
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+        <category android:name="com.oculus.intent.category.VR" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

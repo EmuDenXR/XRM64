@@ -1,0 +1,6 @@
+# rmgxr-hunter-profile enabled=1
+schema,scope,key,mode,distance,scale,offset_x,offset_y,opacity,enabled,label
+1.06B,0,5e6c59a8bdef912e,9,6,1,0,0,1,1,World fire sprites - approximate depth
+1.06B,0,2a144553479d9321,9,6,1,0,0,1,1,World fire sprites alternate - approximate depth
+1.06B,0,29576f2d69941669,9,6,1,0,0,1,1,World fighter strips - approximate depth
+1.06B,0,450c7391e04d2e6d,9,6,1,0,0,1,1,World fighter shadow - approximate depth

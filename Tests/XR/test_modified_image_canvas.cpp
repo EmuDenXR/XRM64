@@ -1,0 +1,23 @@
+#include "RMGXRTriangleClassification.h"
+#include "Graphics/Context.h"
+#include <cassert>
+#include <iostream>
+gSPInfo gSP{};gDPInfo gDP{};VIInfo VI;u8*HEADER=nullptr;u8*RDRAM=nullptr;u32 RDRAMSize=0;
+int main(){_putenv_s("RMG_XR_SHARED_2D","1");namespace o=rmgxr::overlay;
+ VI.width=gDP.colorImage.width=320;VI.height=240;gDP.colorImage.address=1;gDP.depthImageAddress=2;
+ gDP.otherMode._u64=0x18acff0f0a7039ULL;gSP.geometryMode=8389127;gSP.texture.on=1;gDP.textureImage.format=G_IM_FMT_CI;
+ gDP.scissor.ulx=gDP.scissor.uly=0;gDP.scissor.lrx=320;gDP.scissor.lry=240;
+ float lens[]={0.977416992f,0.0f,0.0f,0.0f,0.0f,1.30322266f,0.0f,0.0f,0.0f,0.0f,-1.01004028f,-1.0f,0.0f,0.0f,-64.3216095f,0.0f};std::copy_n(lens,16,&gSP.matrix.projection[0][0]);for(unsigned i=0;i<16;++i)(&gSP.matrix.modelView[0][0][0])[i]=i%5==0?1:0;
+ gDPTile tile{};tile.textureMode=TEXTUREMODE_NORMAL;gSP.textureTile[0]=&tile;
+ SPVertex v[6]{};graphics::Context::DrawTriangleParameters p{};p.vertices=v;p.verticesCount=6;p.mode=graphics::DrawModeParam(4);
+ const float rectangles[][4]={{0.0f,0.0f,64.0f,32.0f},{64.0f,0.0f,128.0f,32.0f},{128.0f,0.0f,192.0f,32.0f},{192.0f,0.0f,256.0f,32.0f},{256.0f,0.0f,320.0f,32.0f},{0.0f,32.0f,64.0f,64.0f},{64.0f,32.0f,128.0f,64.0f},{128.0f,32.0f,192.0f,64.0f},{192.0f,32.0f,256.0f,64.0f},{256.0f,32.0f,320.0f,64.0f},{0.0f,64.0f,64.0f,96.0f},{64.0f,64.0f,128.0f,96.0f},{128.0f,64.0f,192.0f,96.0f},{192.0f,64.0f,256.0f,96.0f},{256.0f,64.0f,320.0f,96.0f},{0.0f,96.0f,64.0f,128.0f},{64.0f,96.0f,128.0f,128.0f},{128.0f,96.0f,192.0f,128.0f},{192.0f,96.0f,256.0f,128.0f},{256.0f,96.0f,320.0f,128.0f},{0.0f,128.0f,64.0f,160.0f},{64.0f,128.0f,128.0f,160.0f},{128.0f,128.0f,192.0f,160.0f},{192.0f,128.0f,256.0f,160.0f},{256.0f,128.0f,320.0f,160.0f},{0.0f,160.0f,64.0f,192.0f},{64.0f,160.0f,128.0f,192.0f},{128.0f,160.0f,192.0f,192.0f},{192.0f,160.0f,256.0f,192.0f},{256.0f,160.0f,320.0f,192.0f},{0.0f,192.0f,64.0f,224.0f},{64.0f,192.0f,128.0f,224.0f},{128.0f,192.0f,192.0f,224.0f},{192.0f,192.0f,256.0f,224.0f},{256.0f,192.0f,320.0f,224.0f},{0.0f,224.0f,64.0f,240.0f},{64.0f,224.0f,128.0f,240.0f},{128.0f,224.0f,192.0f,240.0f},{192.0f,224.0f,256.0f,240.0f},{256.0f,224.0f,320.0f,240.0f},{0.0f,0.0f,64.0f,32.0f},{64.0f,0.0f,128.0f,32.0f},{128.0f,0.0f,192.0f,32.0f},{192.0f,0.0f,256.0f,32.0f},{256.0f,0.0f,320.0f,32.0f},{0.0f,32.0f,64.0f,64.0f},{64.0f,32.0f,128.0f,64.0f},{128.0f,32.0f,192.0f,64.0f},{192.0f,32.0f,256.0f,64.0f},{256.0f,32.0f,320.0f,64.0f},{0.0f,64.0f,64.0f,96.0f},{64.0f,64.0f,128.0f,96.0f},{128.0f,64.0f,192.0f,96.0f},{192.0f,64.0f,256.0f,96.0f},{256.0f,64.0f,320.0f,96.0f},{0.0f,96.0f,64.0f,128.0f},{64.0f,96.0f,128.0f,128.0f},{128.0f,96.0f,192.0f,128.0f},{192.0f,96.0f,256.0f,128.0f},{256.0f,96.0f,320.0f,128.0f},{0.0f,128.0f,64.0f,160.0f},{64.0f,128.0f,128.0f,160.0f},{128.0f,128.0f,192.0f,160.0f},{192.0f,128.0f,256.0f,160.0f},{256.0f,128.0f,320.0f,160.0f},{0.0f,160.0f,64.0f,192.0f},{64.0f,160.0f,128.0f,192.0f},{128.0f,160.0f,192.0f,192.0f},{192.0f,160.0f,256.0f,192.0f},{256.0f,160.0f,320.0f,192.0f},{0.0f,192.0f,64.0f,224.0f},{64.0f,192.0f,128.0f,224.0f},{128.0f,192.0f,192.0f,224.0f},{192.0f,192.0f,256.0f,224.0f},{256.0f,192.0f,320.0f,224.0f},{0.0f,224.0f,64.0f,256.0f},{64.0f,224.0f,128.0f,256.0f},{128.0f,224.0f,192.0f,256.0f},{192.0f,224.0f,256.0f,256.0f},{256.0f,224.0f,320.0f,256.0f}};
+ for(const auto&b:rectangles){unsigned corners[]{0,1,3,3,2,0};for(unsigned i=0;i<6;++i){v[i].x=(corners[i]&1)?b[2]:b[0];v[i].y=(corners[i]&2)?b[3]:b[1];v[i].w=157;v[i].z=94.254715f;v[i].a=1;v[i].modify=255;}
+  o::gSharedPhase={};assert(o::ModifiedImageCanvasBackdrop(p));const auto c=o::ClassifyTriangles(p,false,[](const auto&){return false;});assert(c.role==o::TriangleRole::Background&&c.sourceImageBackground&&c.modifiedBackdrop&&!c.hudDraw);
+ }
+ o::gSharedPhase.world=true;assert(!o::ModifiedImageCanvasBackdrop(p));o::gSharedPhase={};o::gSharedPhase.geometry=true;assert(!o::ModifiedImageCanvasBackdrop(p));o::gSharedPhase={};
+ v[0].modify=0;assert(!o::ModifiedImageCanvasBackdrop(p));v[0].modify=255;v[0].w+=1;assert(!o::ModifiedImageCanvasBackdrop(p));v[0].w-=1;
+ v[0].a=.5;assert(!o::ModifiedImageCanvasBackdrop(p));v[0].a=1;gSP.matrix.modelView[0][3][0]=1;assert(!o::ModifiedImageCanvasBackdrop(p));gSP.matrix.modelView[0][3][0]=0;
+ tile.textureMode=TEXTUREMODE_FRAMEBUFFER;assert(!o::ModifiedImageCanvasBackdrop(p));tile.textureMode=TEXTUREMODE_NORMAL;
+ assert(!o::ModifiedImageCanvasBackdrop(p,true));gDP.otherMode.depthUpdate=0;assert(!o::ModifiedImageCanvasBackdrop(p));
+ std::cout<<"Modified image canvas PASS:80 actual legal/logo image tiles at retained W157/Z94; source background, late-world/model/alpha/W/modify/FB/LLE guards\n";
+}

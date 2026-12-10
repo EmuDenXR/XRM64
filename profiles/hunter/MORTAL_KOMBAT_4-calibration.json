@@ -1,0 +1,34 @@
+{
+  "revision": 3,
+  "previous_revision": {
+    "revision": 2,
+    "previous_installed_sha256": "55D3DB1D7238FCE599D2C08E15E7175C9E72ED1930386F9792E82BC317887457",
+    "background_rules": 13,
+    "unchanged_rules": 57,
+    "total_rules": 70,
+    "control_captures": 15,
+    "background_control_overlap": 0,
+    "source_captures": [
+      "inspector-burst-20261117-164719-frame1609.jsonl",
+      "inspector-burst-20261118-144550-frame2624.jsonl",
+      "inspector-burst-20261118-144552-frame2642.jsonl",
+      "inspector-burst-20261118-144950-frame1919.jsonl",
+      "inspector-burst-20261118-144951-frame1940.jsonl",
+      "inspector-burst-20261118-144952-frame1954.jsonl",
+      "inspector-burst-20261118-144953-frame1967.jsonl"
+    ],
+    "renderer_sha256": "8C69C508FF5812BFAC46257F7144622DCB0C1AEC232E85C9B94983C1A91E8741",
+    "headset_validation": "pending"
+  },
+  "total_rules": 77,
+  "added_rules": 7,
+  "fight_presentation": "Manual HUD throughout authored zoom",
+  "continue_presentation": "native 3D; existing .125/2.5 calibration",
+  "source_captures": [
+    "inspector-burst-20261118-150741-frame15972.jsonl",
+    "inspector-burst-20261118-150853-frame20251.jsonl",
+    "inspector-burst-20261118-150900-frame20881.jsonl"
+  ],
+  "renderer_sha256": "758B37A83344114D0364A66866B7C5428E9181ED8D445B9D76E3DB989107F84E",
+  "headset_validation": "pending"
+}

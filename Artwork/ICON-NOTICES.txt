@@ -1,0 +1,11 @@
+RMG application icon and cover fallback
+Copyright (C) Tillin9. Original vector source: Artwork/RMG.svg.
+Used under GNU GPL version 3, under the author's GPL version 2-or-later option.
+See LICENSE at the source root. The original dual-license notice remains in the SVG.
+
+Classic line icons inherited from RMG
+Remix Icon, Copyright Remix Design.
+Apache License 2.0; see RemixIcon-LICENSE.txt.
+Historical upstream release: https://github.com/Remix-Design/RemixIcon/tree/v2.5.0
+The inherited icons include color/format adaptations. XR-specific additions
+and other project modifications remain subject to their source license.

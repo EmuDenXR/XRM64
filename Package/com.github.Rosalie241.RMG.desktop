@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=XRM64
+Comment=An easy to use and cross-platform mupen64plus front-end written in C++ & Qt
+Exec=XRM64 %f
+TryExec=XRM64
+Icon=com.github.Rosalie241.RMG
+Terminal=false
+Categories=Game;Emulator;Qt;
+MimeType=application/x-n64-rom;
+Keywords=emulator;mupen64plus;n64;RMG
