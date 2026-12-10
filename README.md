@@ -4,6 +4,8 @@
 
 XRM64 is an independent fork of Rosalie’s Mupen GUI. Proudly vibe coded.
 
+**[Watch the XRM64 preview trailer on YouTube](https://www.youtube.com/watch?v=l7PPuuyNf2w)**
+
 ## Windows preview
 
 - Play in native VR with head tracking, on a 2D theater screen or in a stereoscopic 3D window.
