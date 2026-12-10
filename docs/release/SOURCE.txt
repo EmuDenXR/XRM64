@@ -1,11 +1,11 @@
-XRM64 2.0.1 - source and licenses
+XRM64 0.1.1 - source and licenses
 
 The application source and build instructions accompany this package in:
-  XRM64-2.0.1-Source.zip
+  XRM64-0.1.1-Source.zip
 
 The exact-version runtime dependency sources, patches and package build recipes
 accompany it in:
-  XRM64-2.0.1-Dependency-Sources.zip
+  XRM64-0.1.1-Dependency-Sources.zip
 
 Use Tools/Release/build-preview.sh in the application source to rebuild this
 preview. Runtime package versions are listed in licenses/RUNTIME-PACKAGES.json.

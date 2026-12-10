@@ -43,6 +43,10 @@ int main(int argc, char** argv)
     assert(!NewestRelease(releases, "commit-hash"));
     assert(NewestRelease({ReleaseFixture("0.1.0")}, "0.1.0-preview.10")->version == "0.1.0");
     assert(!NewestRelease({ReleaseFixture("2.0.0", false, "bad")}, "0.1.0"));
+    assert(NewestRelease({ReleaseFixture("0.1.1")}, "0.1")->version == "0.1.1");
+    assert(NewestRelease({ReleaseFixture("0.1")}, "0.1.0-preview.2")->version == "0.1");
+    assert(!NewestRelease({ReleaseFixture("0.1")}, "0.1.0"));
+    assert(!NewestRelease({ReleaseFixture("0.1.1")}, "0.1.1"));
 
     QTemporaryDir directory;
     assert(directory.isValid());

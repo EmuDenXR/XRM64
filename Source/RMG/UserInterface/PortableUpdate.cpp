@@ -34,10 +34,13 @@ struct Version {
 
 std::optional<Version> ParseVersion(const QString& value)
 {
-    static const QRegularExpression pattern(R"(\Av?(\d{1,8}\.\d{1,8}\.\d{1,8})(?:-preview\.(\d{1,8}))?\z)");
+    static const QRegularExpression pattern(R"(\Av?(\d{1,8}\.\d{1,8}(?:\.\d{1,8})?)(?:-preview\.(\d{1,8}))?\z)");
     const auto match = pattern.match(value);
     if (!match.hasMatch()) return std::nullopt;
-    return Version{QVersionNumber::fromString(match.captured(1)),
+    auto version = QVersionNumber::fromString(match.captured(1));
+    if (version.segmentCount() == 2)
+        version = QVersionNumber(version.majorVersion(), version.minorVersion(), 0);
+    return Version{version,
                    match.captured(2).isEmpty() ? INT_MAX : match.captured(2).toInt()};
 }
 
