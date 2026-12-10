@@ -5,6 +5,10 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="${XRM64_RELEASE_BUILD_DIR:-$ROOT/Build/Release/Windows-build}"
 STAGE="$ROOT/Build/Release/Windows-stage"
+LIGHTNING_HEADERS="$ROOT/Source/3rdParty/mupen64plus-rsp-parallel/lightning/include"
+if [[ ! -f "$LIGHTNING_HEADERS/lightning.h" ]]; then
+  sed "s|@MAYBE_INCLUDE_STDINT_H@|#include <stdint.h>|" "$LIGHTNING_HEADERS/lightning.h.in" > "$LIGHTNING_HEADERS/lightning.h"
+fi
 cmake -S "$ROOT" -B "$BUILD" -G 'MSYS Makefiles' \
   -DCMAKE_BUILD_TYPE=Release -DRMG_XR=ON -DPORTABLE_INSTALL=ON \
   -DXRM64_VERSION="$(tr -d '\r\n' < "$ROOT/VERSION")" \
