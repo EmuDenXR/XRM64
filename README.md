@@ -4,6 +4,8 @@
 
 XRM64 is an independent fork of Rosalie’s Mupen GUI. Proudly vibe coded.
 
+[Join the Discord](https://discord.gg/z6cstvDZxF)
+
 https://github.com/user-attachments/assets/ee7cffdd-1030-4500-aebd-4667bdc5f89b
 
 ## Windows preview
