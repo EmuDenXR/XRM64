@@ -1,17 +1,19 @@
 #include "RMGXRNativeOverlayPolicy.h"
 #include "RMGXRResidentRaster.h"
+#include "RMGXRPaperDialogue.h"
 #include "RMGXRManualDraw.h"
 #include "fixtures/resident_raster.h"
 #include <cassert>
 #include <iostream>
 gSPInfo gSP{};gDPInfo gDP{};VIInfo VI;u8*HEADER=nullptr;u8*RDRAM=nullptr;u32 RDRAMSize=0;
-struct Buffer{unsigned m_startAddress=3578496,m_width=640;bool m_isMainBuffer=true,m_isDepthBuffer=false;rmgxr::cpu_canvas::Surface m_rmgxrCpuCanvas;rmgxr::resident_raster::Surface m_rmgxrResidentRaster;};
-struct List{Buffer buffer;Buffer*findBuffer(unsigned address){return address==buffer.m_startAddress?&buffer:nullptr;}};
+struct FrameBuffer{unsigned m_startAddress=3578496,m_width=640;bool m_isMainBuffer=true,m_isDepthBuffer=false;rmgxr::cpu_canvas::Surface m_rmgxrCpuCanvas;rmgxr::resident_raster::Surface m_rmgxrResidentRaster;};
+struct List{FrameBuffer buffer;FrameBuffer*findBuffer(unsigned address){return address==buffer.m_startAddress?&buffer:nullptr;}};
 List source;List&frameBufferList(){return source;}
 #define LOG(...) ((void)0)
 namespace rmgxr::native_stereo_probe {
  unsigned long long gDirectSerial=100;
  void CompatibilityAttempt(bool,unsigned){}
+ std::uint64_t SharedRomKey() { return 0; }
  #include "NativeCpuCanvas.inl"
 }
 struct Params{SPVertex*vertices;unsigned verticesCount=4,rmgxrRoute=1;};

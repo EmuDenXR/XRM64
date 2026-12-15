@@ -1,15 +1,17 @@
 #include "RMGXRNativeOverlayPolicy.h"
 #include "RMGXRManualDraw.h"
 #include "RMGXRResidentRaster.h"
+#include "RMGXRPaperDialogue.h"
 #include <cassert>
 #include <iostream>
 gSPInfo gSP{};gDPInfo gDP{};VIInfo VI;u8*HEADER=nullptr;u8*RDRAM=nullptr;u32 RDRAMSize=0;
-struct Buffer{unsigned m_startAddress=2963968,m_width=640,m_height=1;bool m_isMainBuffer=false,m_isDepthBuffer=false;rmgxr::cpu_canvas::Surface m_rmgxrCpuCanvas;rmgxr::resident_raster::Surface m_rmgxrResidentRaster;};
-struct List{Buffer buffer;Buffer*findBuffer(unsigned a){return a==buffer.m_startAddress?&buffer:nullptr;}}source;
+struct FrameBuffer{unsigned m_startAddress=2963968,m_width=640,m_height=1;bool m_isMainBuffer=false,m_isDepthBuffer=false;rmgxr::cpu_canvas::Surface m_rmgxrCpuCanvas;rmgxr::resident_raster::Surface m_rmgxrResidentRaster;};
+struct List{FrameBuffer buffer;FrameBuffer*findBuffer(unsigned a){return a==buffer.m_startAddress?&buffer:nullptr;}}source;
 List&frameBufferList(){return source;}
 #define LOG(...) ((void)0)
 namespace rmgxr::native_stereo_probe {unsigned long long gDirectSerial=1;unsigned attempts=0;
  void CompatibilityAttempt(bool copy,unsigned route){assert(!copy&&route==0);++attempts;}
+ std::uint64_t SharedRomKey() { return 0; }
  #include "NativeCpuCanvas.inl"
 }
 struct Params{bool rmgxrScreenSpace=false;SPVertex*vertices=nullptr;unsigned verticesCount=6,rmgxrRoute=0;};
