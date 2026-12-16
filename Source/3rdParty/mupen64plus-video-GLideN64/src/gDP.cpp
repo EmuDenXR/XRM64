@@ -170,6 +170,12 @@ void gDPSetColorImage( u32 format, u32 size, u32 width, u32 address )
 {
 	address = RSP_SegmentToPhysical( address );
 
+	// Readback needs the outgoing image's address, stride and render state.
+	if (width <= 640 && config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
+		(address != gDP.colorImage.address || width != gDP.colorImage.width ||
+		 size != gDP.colorImage.size || format != gDP.colorImage.format))
+		frameBufferList().retireAuxiliaryCopyOnSwitch();
+
 	gDP.colorImage.format = format;
 	gDP.colorImage.size = size;
 	gDP.colorImage.width = width;
@@ -1076,13 +1082,14 @@ void gDPFullSync()
 		DPC_STATUS_START_VALID = 0x400,		// Bit 10: Start valid
 	};
 
+	// Submit deferred source texrects while their target still exists.
+	dwnd().getDrawer().flush();
+	dwnd().getDrawer().dropRenderState();
+
 	if (config.frameBufferEmulation.copyAuxToRDRAM != 0) {
 		frameBufferList().copyAux();
 		frameBufferList().removeAux();
 	}
-
-	dwnd().getDrawer().flush();
-	dwnd().getDrawer().dropRenderState();
 
 	frameBufferList().updateCurrentBufferEndAddress();
 

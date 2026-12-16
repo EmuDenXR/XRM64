@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 #include "FrameBuffer.h"
+#include "RMGXRDesktopDestination.h"
 #include "DepthBuffer.h"
 #include "N64.h"
 #include "RSP.h"
@@ -786,14 +787,9 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 		return;
 	}
 
-	if (m_pCurrent != nullptr &&
-		config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
-		(config.generalEmulation.hacks & hack_Snap) == 0) {
-		if (m_pCurrent->isAuxiliary()) {
-			FrameBuffer_CopyToRDRAM(m_pCurrent->m_startAddress, true);
-			removeBuffer(m_pCurrent->m_startAddress);
-		}
-	}
+	// VI and depth changes may reach saveBuffer without gDPSetColorImage.
+	// A target already retired by the image switch has no current buffer.
+	retireAuxiliaryCopyOnSwitch();
 
 	DisplayWindow & wnd = dwnd();
 	bool bPrevIsDepth = false;
@@ -929,6 +925,20 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 	m_pCurrent->m_isPauseScreen = m_pCurrent->m_isOBScreen = false;
 	m_pCurrent->m_copied = false;
 	m_pCurrent->m_swapCount = wnd.getBuffersSwapCount();
+}
+
+void FrameBufferList::retireAuxiliaryCopyOnSwitch()
+{
+	if (m_pCurrent == nullptr || config.frameBufferEmulation.enable == 0 ||
+		config.frameBufferEmulation.copyAuxToRDRAM == 0 ||
+		(config.generalEmulation.hacks & hack_Snap) != 0 || !m_pCurrent->isAuxiliary())
+		return;
+
+	dwnd().getDrawer().flush();
+	m_pCurrent->updateEndAddress();
+	const u32 address = m_pCurrent->m_startAddress;
+	FrameBuffer_CopyToRDRAM(address, true);
+	removeBuffer(address);
 }
 
 void FrameBufferList::copyAux()
@@ -1333,13 +1343,9 @@ void FrameBufferList::OverscanBuffer::init()
 	if (m_enabled)
 		m_FBO = gfxContext.createFramebuffer();
 
-	DisplayWindow & wnd = dwnd();
-	m_hOffset = (wnd.getScreenWidth() - wnd.getWidth()) / 2;
-	m_vOffset = (wnd.getScreenHeight() - wnd.getHeight()) / 2;
-	m_scale = wnd.getScaleX();
-	m_drawingWidth = wnd.getWidth();
-	m_bufferWidth = wnd.getScreenWidth();
-	m_bufferHeight = wnd.getScreenHeight() + wnd.getHeightOffset();
+	m_scale = dwnd().getScaleX();
+	rmgxr::UpdateDesktopDestination(dwnd(), m_enabled, m_hOffset, m_vOffset,
+		m_drawingWidth, m_bufferWidth, m_bufferHeight);
 }
 
 void FrameBufferList::OverscanBuffer::destroy()
@@ -1358,6 +1364,10 @@ void FrameBufferList::OverscanBuffer::destroy()
 
 void FrameBufferList::OverscanBuffer::setInputBuffer(const FrameBuffer *  _pBuffer)
 {
+	// Native stereo keeps the source FBO alive across desktop resizes.
+	// Refresh the destination even when the input texture is unchanged.
+	rmgxr::UpdateDesktopDestination(dwnd(), m_enabled, m_hOffset, m_vOffset,
+		m_drawingWidth, m_bufferWidth, m_bufferHeight);
 	if (!m_enabled) {
 		return;
 	}

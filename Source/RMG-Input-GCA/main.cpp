@@ -16,10 +16,15 @@
 #include <RMG-Core/m64p/api/m64p_types.h>
 
 #include <RMG-Core/Settings.hpp>
+#ifdef RMG_XR
+#include <RMG-Core/Netplay.hpp>
+#include <RMG-Core/XRInput.hpp>
+#endif
 #include <libusb.h>
 
 #include "UserInterface/MainDialog.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -114,6 +119,9 @@ static std::mutex l_ControllerStateMutex;
 static std::array<GameCubeAdapterControllerState, 4> l_ControllerState;
 static std::thread l_PollThread;
 static SettingsProfile l_Settings = {0};
+#ifdef RMG_XR
+static CONTROL* l_Controls = nullptr;
+#endif
 
 // mupen64plus debug callback
 static void (*l_DebugCallback)(void *, int, const char *) = nullptr;
@@ -165,9 +173,8 @@ static void usb_quit(void)
 
 static void gca_reset_state(void)
 {
-    l_ControllerStateMutex.lock();
-    l_ControllerState = {0};
-    l_ControllerStateMutex.unlock();
+    std::lock_guard<std::mutex> lock(l_ControllerStateMutex);
+    l_ControllerState = {};
 }
 
 static bool gca_init(void)
@@ -178,11 +185,10 @@ static bool gca_init(void)
     // reset state
     gca_reset_state();
     l_PolledState.store(false);
-    l_PollThreadRunning.store(true);
 
-    // attempt open device
-    l_DeviceHandle = libusb_open_device_with_vid_pid(nullptr, GCA_VENDOR_ID, GCA_PRODUCT_ID);
-    if (l_DeviceHandle == nullptr)
+    // Publish only a fully opened and claimed handle to the worker and shutdown.
+    auto* handle = libusb_open_device_with_vid_pid(nullptr, GCA_VENDOR_ID, GCA_PRODUCT_ID);
+    if (handle == nullptr)
     {
         debugMessage = "gca_init(): failed to open adapter!";
         PluginDebugMessage(M64MSG_ERROR, debugMessage);
@@ -191,15 +197,15 @@ static bool gca_init(void)
 
     // according to dolphin, this makes
     // the Nyko-brand adapters work
-    libusb_control_transfer(l_DeviceHandle, 0x21, 11, 0x0001, 0, nullptr, 0, 1000);
+    libusb_control_transfer(handle, 0x21, 11, 0x0001, 0, nullptr, 0, 1000);
 
     // only detach kernel driver when required
-    if (libusb_kernel_driver_active(l_DeviceHandle, 0) == 1)
+    if (libusb_kernel_driver_active(handle, 0) == 1)
     {
-        ret = libusb_detach_kernel_driver(l_DeviceHandle, 0);
+        ret = libusb_detach_kernel_driver(handle, 0);
         if (ret != LIBUSB_SUCCESS)
         {
-            libusb_close(l_DeviceHandle);
+            libusb_close(handle);
             debugMessage = "gca_init(): failed to detach kernel driver: ";
             debugMessage += libusb_error_name(ret);
             PluginDebugMessage(M64MSG_ERROR, debugMessage);
@@ -207,10 +213,10 @@ static bool gca_init(void)
         }
     }
 
-    ret = libusb_claim_interface(l_DeviceHandle, 0);
+    ret = libusb_claim_interface(handle, 0);
     if (ret != LIBUSB_SUCCESS)
     {
-        libusb_close(l_DeviceHandle);
+        libusb_close(handle);
         debugMessage = "gca_init(): failed to claim interface: ";
         debugMessage += libusb_error_name(ret);
         PluginDebugMessage(M64MSG_ERROR, debugMessage);
@@ -219,17 +225,18 @@ static bool gca_init(void)
 
     // attempt to begin polling
     uint8_t cmd = GCA_COMMAND_POLL;
-    ret = libusb_interrupt_transfer(l_DeviceHandle, GCA_ENDPOINT_OUT, &cmd, sizeof(cmd), nullptr, 16);
+    ret = libusb_interrupt_transfer(handle, GCA_ENDPOINT_OUT, &cmd, sizeof(cmd), nullptr, 16);
     if (ret != LIBUSB_SUCCESS)
     {
-        libusb_release_interface(l_DeviceHandle, 0);
-        libusb_close(l_DeviceHandle);
+        libusb_release_interface(handle, 0);
+        libusb_close(handle);
         debugMessage = "gca_init(): failed to send polling cmd: ";
         debugMessage += libusb_error_name(ret);
         PluginDebugMessage(M64MSG_ERROR, debugMessage);
         return false;
     }
 
+    l_DeviceHandle = handle;
     debugMessage = "gca_init(): successfully opened adapter";
     PluginDebugMessage(M64MSG_INFO, debugMessage);
     return true;
@@ -237,12 +244,19 @@ static bool gca_init(void)
 
 static void gca_quit(void)
 {
+    l_PollThreadRunning.store(false);
+    if (l_PollThread.joinable())
+    {
+        l_PollThread.join();
+    }
+
     if (l_DeviceHandle != nullptr)
     {
         libusb_release_interface(l_DeviceHandle, 0);
         libusb_close(l_DeviceHandle);
         l_DeviceHandle = nullptr;
     }
+    gca_reset_state();
 }
 
 static void gca_poll_thread(void)
@@ -275,6 +289,7 @@ static void gca_poll_thread(void)
             debugMessage = "gca_poll_thread(): failed to retrieve input buffer: ";
             debugMessage += libusb_error_name(ret);
             PluginDebugMessage(M64MSG_WARNING, debugMessage);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
             continue;
         }
 
@@ -345,6 +360,11 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle CoreLibHandle, void *Con
 
 EXPORT m64p_error CALL PluginShutdown(void)
 {
+    // The core may unload the plugin without first calling RomClosed.
+    gca_quit();
+#ifdef RMG_XR
+    l_Controls = nullptr;
+#endif
     // clear debug callback
     l_DebugCallback    = nullptr;
     l_DebugCallContext = nullptr;
@@ -410,13 +430,24 @@ EXPORT void CALL ControllerCommand(int Control, unsigned char* Command)
 
 EXPORT void CALL GetKeys(int Control, BUTTONS* Keys)
 {
+    if (!Keys || Control < 0 || Control >= NUM_CONTROLLERS)
+        return;
+    Keys->Value = 0;
     l_ControllerStateMutex.lock();
     GameCubeAdapterControllerState state = l_ControllerState[Control];
     l_ControllerStateMutex.unlock();
 
+#ifdef RMG_XR
+    const bool localPlayerOne = Control == 0 && !CoreHasInitNetplay();
+    if (localPlayerOne && l_Controls)
+        l_Controls[0].Present = state.Status || CoreXRInputEnabled();
+#endif
     if (!state.Status)
     {
-        Keys->Value = 0;
+#ifdef RMG_XR
+        if (localPlayerOne)
+            CoreXRInputMerge(0, Keys->Value);
+#endif
         return;
     }
 
@@ -451,33 +482,54 @@ EXPORT void CALL GetKeys(int Control, BUTTONS* Keys)
     modX = apply_deadzone(modX, l_Settings.DeadzoneValue);
     modY = apply_deadzone(modY, l_Settings.DeadzoneValue);
 
-    Keys->X_AXIS = static_cast<int>(modX);
-    Keys->Y_AXIS = static_cast<int>(modY);
+    // The sensitivity slider reaches 200%. Saturate before packing signed
+    // eight-bit axes so a full positive deflection cannot wrap to negative.
+    Keys->X_AXIS = static_cast<int>(std::clamp<double>(modX, -N64_AXIS_PEAK, N64_AXIS_PEAK));
+    Keys->Y_AXIS = static_cast<int>(std::clamp<double>(modY, -N64_AXIS_PEAK, N64_AXIS_PEAK));
+#ifdef RMG_XR
+    // As in RMG-Input, merge first, then orient the winning stick exactly once.
+    if (localPlayerOne)
+        CoreXRInputMerge(0, Keys->Value);
+#endif
 }
 
 EXPORT void CALL InitiateControllers(CONTROL_INFO ControlInfo)
 {
-    if (!gca_init())
-    {
+    gca_quit();
+#ifdef RMG_XR
+    l_Controls = ControlInfo.Controls;
+    CoreXRInputSetEnabled(CoreSettingsGetBoolValue(SettingsID::GUI_XR_QuestControllers));
+#endif
+    if (!ControlInfo.Controls)
         return;
-    }
-
-    // start polling thread
-    l_PollThread = std::thread(gca_poll_thread);
-
-    // wait for initial state to be polled
-    while (!l_PolledState.load())
+    if (gca_init())
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        l_PollThreadRunning.store(true);
+        l_PollThread = std::thread(gca_poll_thread);
+
+        // Some adapters accept the poll command but never deliver a complete report.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (!l_PolledState.load())
+        {
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                gca_quit();
+                PluginDebugMessage(M64MSG_WARNING, "GameCube adapter timed out waiting for its first report.");
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
     }
 
-    l_ControllerStateMutex.lock();
-    for (int i = 0; i < NUM_CONTROLLERS; i++)
     {
-        GameCubeAdapterControllerState state = l_ControllerState[i];
-        ControlInfo.Controls[i].Present = (state.Status > 0) ? 1 : 0;
+        std::lock_guard<std::mutex> lock(l_ControllerStateMutex);
+        for (int i = 0; i < NUM_CONTROLLERS; i++)
+            ControlInfo.Controls[i].Present = l_ControllerState[i].Status != 0;
     }
-    l_ControllerStateMutex.unlock();
+#ifdef RMG_XR
+    if (!CoreHasInitNetplay() && CoreXRInputEnabled())
+        ControlInfo.Controls[0].Present = 1;
+#endif
 
     // load settings
     load_settings();
@@ -494,13 +546,10 @@ EXPORT int CALL RomOpen(void)
 
 EXPORT void CALL RomClosed(void)
 {
-    // wait for polling thread to stop
-    if (l_PollThread.joinable())
-    {
-        l_PollThreadRunning.store(false);
-        l_PollThread.join();
-    }
-
+#ifdef RMG_XR
+    l_Controls = nullptr;
+    CoreXRInputClear();
+#endif
     gca_quit();
 }
 

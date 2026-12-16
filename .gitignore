@@ -51,6 +51,7 @@ Tools/Transfer-*/
 *.pem
 *.key
 Tests/XR/results/
+Tests/UI/results/
 
 # Generated Android packages and texture caches
 *.apk

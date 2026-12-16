@@ -226,7 +226,10 @@ SettingsDialog::SettingsDialog(QWidget *parent, QString file) : QDialog(parent)
     this->initialXrHudDistance=RMGVRSettings::Float(SettingsID::GUI_XR_HudDistance);
     this->initialXrHudOffsetX=RMGVRSettings::Float(SettingsID::GUI_XR_HudOffsetX);
     this->initialXrHudOffsetY=RMGVRSettings::Float(SettingsID::GUI_XR_HudOffsetY);
-    initialStereoWindow=RMGVRSettings::Int(SettingsID::GUI_XR_StereoWindow)!=0;initialStereoWindowDepth=RMGVRSettings::Float(SettingsID::GUI_XR_StereoWindowDepth);
+    initialStereoWindow = RMGVRSettings::Int(SettingsID::GUI_XR_StereoWindow) != 0;
+    initialStereoWindowDepth = RMGVRSettings::Float(SettingsID::GUI_XR_StereoWindowDepth);
+    if (CoreHasRomOpen())
+        XR::GetLiveStereoWindow(initialStereoWindow, initialStereoWindowDepth);
     initialSbsSize=RMGVRSettings::Float(SettingsID::GUI_XR_SbsImageSize);initialSbsDepth=RMGVRSettings::Float(SettingsID::GUI_XR_SbsDepth);initialSbsConvergence=RMGVRSettings::Float(SettingsID::GUI_XR_SbsConvergence);
     initialXrMode=CoreHasRomOpen()?XR::GetLiveMode():RMGVRSettings::Mode();if(initialXrMode<0)initialXrMode=RMGVRSettings::Mode();
     this->xrLiveTuningReady = true;
@@ -1940,7 +1943,18 @@ void SettingsDialog::loadVRSettings(void)
     xrResolutionScale->setValue(RMGVRSettings::ResolutionScalePercent(
         readGameProfile ? gameProfile : std::string{}));
     xrLayerRotationsReset = false;
-    if(stereoWindowGroup){stereoWindowGroup->setChecked(xrInt(SettingsID::GUI_XR_StereoWindow)!=0);stereoWindowDepth->setValue(std::lround(xrFloat(SettingsID::GUI_XR_StereoWindowDepth)*100));}
+    if (stereoWindowGroup)
+    {
+        bool enabled = xrInt(SettingsID::GUI_XR_StereoWindow) != 0;
+        float depth = xrFloat(SettingsID::GUI_XR_StereoWindowDepth);
+#ifdef RMG_XR
+        if (CoreHasRomOpen() && (xrGameProfileMode ? isRunningVRProfileGame()
+                                                 : RMGVRSettings::ActiveProfile().empty()))
+            XR::GetLiveStereoWindow(enabled, depth);
+#endif
+        stereoWindowGroup->setChecked(enabled);
+        stereoWindowDepth->setValue(std::lround(depth * 100.f));
+    }
     if(sbsSize){sbsSize->setValue(std::lround(xrFloat(SettingsID::GUI_XR_SbsImageSize)*100));sbsDepth->setValue(std::lround(xrFloat(SettingsID::GUI_XR_SbsDepth)*100));sbsConvergence->setValue(std::lround(xrFloat(SettingsID::GUI_XR_SbsConvergence)*100));}
     if(vrFixesWidget) vrFixesWidget->Reload();
     this->xrWorldSizeSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldScale)*200.f));
@@ -2042,6 +2056,21 @@ void SettingsDialog::setupVRNumericControls(){
     xrWorldSizeSlider->setRange(2,6400); // Enforce1%..3200% on every dialog entry, before editor binding.
     xrWorldSizeSlider->setToolTip(tr("World size: 1% to 3200%. Both World and All allow the full world range; HUD/background stop at their own limits."));
     connect(xrGameCameraLockComboBox,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{previewXrWorld();});
+    connect(xrGameCameraLockComboBox, qOverload<int>(&QComboBox::activated), this, [this](int mode)
+    {
+        if (mode != 0 || !stereoWindowGroup)
+            return;
+
+#ifdef RMG_XR
+        if (canPreviewVR())
+            XR::SetLiveGameCameraLock(mode);
+#endif
+        // Activation also fires when Normal Camera was already selected.
+        if (stereoWindowGroup->isChecked())
+            stereoWindowGroup->setChecked(false);
+        else
+            previewStereoWindow();
+    });
     xrGameCameraLockComboBox->setToolTip(tr("Experimental root-camera compensation. Requires a dominant unit rigid camera matrix. Original game simulation and culling continue; some games or scene transitions may not support it. Turn off/on to capture a new reference."));
     VRNumericControls::Bind(this,xrWorldRollSlider,xrWorldRollValue,1,0,tr(" deg"));VRNumericControls::ResetButton(this,xrWorldRollSlider,0);
     connect(xrWorldRollSlider,&QSlider::valueChanged,this,[this]{previewXrWorld();});
@@ -2159,13 +2188,25 @@ void SettingsDialog::syncQuestSizing(bool initial){
 #ifdef RMG_XR
     XR::QuestSizing sizing;CoreRomSettings active;
     if(!CoreHasRomOpen()||!CoreGetCurrentRomSettings(active)||(xrGameProfileMode&&active.MD5!=gameSection))return;
-    // MR-only changes must preserve the live camera option even when no hand
-    // edit snapshot exists or its revision was already consumed.
+    // Cancel must restore live values even when the dialog edits global
+    // defaults. Never copy an independent game's values into those defaults.
+    const bool importLive = xrGameProfileMode || !CoreSettingsGetBoolValue(
+        SettingsID::GUI_XR_UseGameProfile, RMGVRSettings::ProfileSection(active.MD5));
+    if(!initial && !importLive)return;
     const int liveCamera=XR::GetLiveGameCameraLock();
-    {const QSignalBlocker lock(xrGameCameraLockComboBox);
-     xrGameCameraLockComboBox->setCurrentIndex(std::clamp(liveCamera,0,xrGameCameraLockComboBox->count()-1));}
     if(initial)initialGameCameraLock=liveCamera;
+    if(importLive){
+        const QSignalBlocker lock(xrGameCameraLockComboBox);
+        xrGameCameraLockComboBox->setCurrentIndex(std::clamp(liveCamera,0,xrGameCameraLockComboBox->count()-1));
+    }
     if(!XR::GetQuestSizing(sizing)||sizing.revision==questSizingSeen)return;
+    if(initial){
+     initialBackgroundEnabled=sizing.backgroundEnabled;
+     initialBackgroundX=sizing.backgroundX;initialBackgroundY=sizing.backgroundY;initialBackgroundDistance=sizing.backgroundDistance;
+    }
+    if(initial){initialWorldScale=sizing.world;initialWorldDepth=sizing.worldDepth;initialWorldYaw=sizing.yaw;initialWorldPitch=sizing.pitch;initialWorldRoll=sizing.roll;initialWorldX=sizing.worldX;initialWorldY=sizing.worldY;initialXrHudWidth=sizing.hud;initialBackgroundWidth=sizing.background;initialBackgroundHeight=sizing.height;
+        initialXrHudOffsetX=sizing.hudX;initialXrHudOffsetY=sizing.hudY;initialXrHudDistance=sizing.hudDistance;}
+    if(!importLive)return;
     questSizingSeen=sizing.revision;
     const bool ready=xrLiveTuningReady;xrLiveTuningReady=false;
     {
@@ -2182,12 +2223,6 @@ void SettingsDialog::syncQuestSizing(bool initial){
      xrBackgroundSizeSlider->setValue(std::lround(sizing.background*100));xrBackgroundHeightSlider->setValue(std::lround(sizing.height*100));xrWorldXSlider->setValue(std::lround(sizing.worldX*100));xrWorldYSlider->setValue(std::lround(sizing.worldY*100));xrWorldYawSlider->setValue(std::lround(sizing.yaw));xrWorldPitchSlider->setValue(std::lround(sizing.pitch));xrWorldRollSlider->setValue(std::lround(sizing.roll));}
     xrBackgroundAspect=double(xrBackgroundSizeSlider->value())/std::max(1,xrBackgroundHeightSlider->value());
     previewXrWorld();previewXrHud();previewXrBackground();xrLiveTuningReady=ready;
-    if(initial){
-     initialBackgroundEnabled=sizing.backgroundEnabled;
-     initialBackgroundX=sizing.backgroundX;initialBackgroundY=sizing.backgroundY;initialBackgroundDistance=sizing.backgroundDistance;
-    }
-    if(initial){initialWorldScale=sizing.world;initialWorldDepth=sizing.worldDepth;initialWorldYaw=sizing.yaw;initialWorldPitch=sizing.pitch;initialWorldRoll=sizing.roll;initialWorldX=sizing.worldX;initialWorldY=sizing.worldY;initialXrHudWidth=sizing.hud;initialBackgroundWidth=sizing.background;initialBackgroundHeight=sizing.height;
-        initialXrHudOffsetX=sizing.hudX;initialXrHudOffsetY=sizing.hudY;initialXrHudDistance=sizing.hudDistance;}
     if(xrSaveToGame)xrSaveToGame->setText(tr("Save to per-game settings"));
 #else
     (void)initial;

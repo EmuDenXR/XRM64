@@ -750,20 +750,31 @@ int main(int argc,char**argv){
   _putenv_s("RMG_XR_EXPERIMENTAL_SCENE_SURFACE","");rmgxr::telephoto::ground.Reset();rmgxr::telephoto::framing.Reset();
   std::cout<<"Measured cutscene surface GPU PASS: captured normal lens, unchanged world camera, source/eyes once and HUD zero, artwork matches coplanar marker under opposite head translations; old rotational backdrop differs\n";
  }
- if(argc>1&&std::string(argv[1])=="--rotation-regression"){
+ {
+  p.bind();p.setUniformValue("placementPattern",0);
+  std::copy(sourceLens.begin(),sourceLens.end(),projection);
+  camera::Matrix base{};assert(camera::InversePerspective(sourceLens.data(),base));gSharedLens.Observe(0,base);
+  gDP.otherMode.cycleType=G_CYC_COPY;
   unsigned holes=0;
-  for(float degrees:{-60.f,-45.f,45.f,60.f}){
+  std::vector<float> angles{-60.f,-45.f,45.f,60.f};
+  if(argc>1&&std::string(argv[1])=="--rotation-regression")
+   angles.insert(angles.end(),{-55.f,-35.f,35.f,55.f});
+  for(float degrees:angles){
    camera::Matrix rotation{};rotation[5]=rotation[15]=1;
    const float angle=degrees*3.14159265358979323846f/180.f;
    rotation[0]=rotation[10]=std::cos(angle);rotation[8]=std::sin(angle);rotation[2]=-std::sin(angle);
    for(unsigned eye=0;eye<2;++eye){auto lens=sourceLens;lens[0]=eye?1.05f:.8f;lens[5]=1.f;lens[8]=eye?-.15f:.15f;gNativeClipFromGameView[eye]=camera::Multiply(lens,rotation);}
+   outcomes.clear();originals=eyes=0;
    p.setUniformValue("sourceColor",QVector4D(.1,.6,.9,1));reset();rows();
+   assert(originals==120&&eyes==240&&outcomes.size()==120);
+   for(const auto& outcome:outcomes)
+    for(unsigned eye=0;eye<2;++eye)assert(outcome.cover[eye]==rmgxr::inspector::Cover::Extended);
    for(unsigned eye=0;eye<2;++eye){
     gpu->glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo[eye]);std::vector<unsigned char>pixels(kEyeWidth*kEyeHeight*4);gpu->glReadPixels(0,0,kEyeWidth,kEyeHeight,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
-    unsigned uncovered=0;for(unsigned i=0;i<pixels.size();i+=4)if(pixels[i+3]!=255)++uncovered;
+    unsigned uncovered=0;for(unsigned i=0;i<pixels.size();i+=4)if(pixels[i+3]!=255||pixels[i+2]<228)++uncovered;
     holes+=uncovered;std::cout<<"rotation-regression yaw="<<degrees<<" eye="<<eye<<" uncovered="<<uncovered<<"/"<<kEyeWidth*kEyeHeight<<"\n";
    }
   }
-  if(holes){std::cerr<<"FAIL: rotated backdrop loses full eye coverage; known 0.45A defect, not a headset validation.\n";return 1;}
+  if(holes){std::cerr<<"FAIL: rotated backdrop loses full eye coverage\n";return 1;}
  }
 }

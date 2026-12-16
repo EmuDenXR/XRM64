@@ -965,9 +965,16 @@ template<typename Params> bool ScreenObjectUI(const Params&p,bool includeOffscre
 }
 template<typename Params> void ObserveScreenObjectNative(const Params&p){
  auto&phase=gSharedPhase;auto&plane=phase.screenObjects;
- if(!SharedCandidate()||!phase.background||p.rmgxrScreenSpace||!plane.pending||
+ if(!SharedCandidate()||!phase.ScreenObjectBackdrop()||p.rmgxrScreenSpace||
     two_d::SourceOnlyTarget(VI.width,gDP.colorImage.width,gDP.colorImage.address,gDP.depthImageAddress))return;
- const auto stop=[&]{plane.planarInvalid=true;if(plane.active)plane.closed=true;};
+ // A planar prop can be the first world draw. Only a previously proved
+ // HUD boundary permits this ordering, and there is no HUD prefix to drain.
+ const bool first=!plane.pending&&!plane.active;
+ if(first&&(phase.world||phase.geometry||plane.configured||!gScreenObjectRows.known||
+    !gScreenObjectRows.style||gScreenObjectRows.game!=ScreenObjectGame()||
+    gScreenObjectRows.width!=VI.width||gScreenObjectRows.height!=two_d::LogicalHeight(VI.height)||
+    !screen_object::CompatibleLens(gScreenObjectRows.projection.data(),&gSP.matrix.projection[0][0],true)))return;
+ const auto stop=[&]{if(first)return;plane.planarInvalid=true;if(plane.active)plane.closed=true;};
  if(!GenericUiTarget()||(gSP.geometryMode&(G_ZBUFFER|G_LIGHTING|G_FOG))||!p.vertices||!p.verticesCount||p.verticesCount>65536U){stop();return;}
  if(!gSP.texture.on){stop();return;}
  for(unsigned i=0;i<2;++i)if(gSP.textureTile[i]&&gSP.textureTile[i]->textureMode!=TEXTUREMODE_NORMAL){stop();return;}
@@ -983,6 +990,15 @@ template<typename Params> void ObserveScreenObjectNative(const Params&p){
   const float y=gSP.viewport.vtrans[1]-v.y/v.w*gSP.viewport.vscale[1];top=std::min(top,y);bottom=std::max(bottom,y);
  }
  if(!std::isfinite(top)||!std::isfinite(bottom)||bottom<=top)return;
+ if(first){
+  if(std::abs(z)>1||PixelUI())return;
+  gScreenObjectRows.Configure(plane,ScreenObjectGame(),VI.width,two_d::LogicalHeight(VI.height),projection);
+  plane.scope=DmaMenuScope();std::copy(projection,projection+16,plane.projection.begin());
+  plane.active=plane.drained=true;
+  plane.Witness();
+  plane.depth=z;plane.top=top;plane.bottom=bottom;
+  return;
+ }
  plane.Native(DmaMenuScope(),projection,z,top,bottom,float(two_d::LogicalHeight(VI.height))/30.f);
 }
 // Structural style of decoded source artwork, learned from its repeated UI
@@ -997,13 +1013,18 @@ template<typename Params> bool ScreenObjectWorld(const Params&p){
  // Observe the authored pass boundary even when its first UI cells are outside
  // the visible raster during a zoom animation. Invisible draws stay source-only.
  if(!ScreenObjectUI(p,true))return false;
- float top=1e9f,bottom=-1e9f;for(unsigned i=0;i<4;++i){top=std::min(top,p.vertices[i].y);bottom=std::max(bottom,p.vertices[i].y);}
+ float top=1e9f,bottom=-1e9f,left=1e9f,right=-1e9f;
+ for(unsigned i=0;i<4;++i){const auto&v=p.vertices[i];
+  top=std::min(top,v.y);bottom=std::max(bottom,v.y);left=std::min(left,v.x);right=std::max(right,v.x);}
  auto&phase=gSharedPhase;const float*projection=&gSP.matrix.projection[0][0];
+ const bool visible=right>0&&bottom>0&&left<VI.width&&top<two_d::LogicalHeight(VI.height);
+ // A clipped prefix has no HUD pixels to drain. Do not let its inherited
+ // projection reset history or disqualify a native-first scene.
+ if(!visible&&!phase.screenObjects.planarWitness)return false;
  if(!phase.screenObjects.configured)gScreenObjectRows.Configure(phase.screenObjects,ScreenObjectGame(),VI.width,two_d::LogicalHeight(VI.height),projection);
- float left=1e9f,right=-1e9f;for(unsigned i=0;i<4;++i){left=std::min(left,p.vertices[i].x);right=std::max(right,p.vertices[i].x);}
  phase.screenObjects.Record({left,top,right,bottom},ScreenObjectStyle());
- if(right<=0||bottom<=0||left>=VI.width||top>=two_d::LogicalHeight(VI.height))return false;
- if(!phase.world&&phase.background&&!phase.geometry&&!PixelUI())phase.screenObjects.Pending(DmaMenuScope(),projection,top,bottom);
+ if(!visible)return false;
+ if(!phase.world&&phase.ScreenObjectBackdrop()&&!phase.geometry&&!PixelUI())phase.screenObjects.Pending(DmaMenuScope(),projection,top,bottom);
  return phase.screenObjects.Object(DmaMenuScope(),projection,top,bottom,float(two_d::LogicalHeight(VI.height))/30.f);
 }
 

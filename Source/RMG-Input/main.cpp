@@ -1389,11 +1389,12 @@ EXPORT void CALL GetKeys(int Control, BUTTONS* Keys)
     Keys->Z_TRIG       = get_button_state(profile, &profile->Button_ZTrigger);
 
     double inputX = 0, inputY = 0;
-    bool useButtonMapping = false;
-    inputY = get_axis_state(profile, &profile->AnalogStick_Up,    1, inputY, useButtonMapping);
-    inputY = get_axis_state(profile, &profile->AnalogStick_Down, -1, inputY, useButtonMapping);
-    inputX = get_axis_state(profile, &profile->AnalogStick_Left, -1, inputX, useButtonMapping);
-    inputX = get_axis_state(profile, &profile->AnalogStick_Right, 1, inputX, useButtonMapping);
+    // A digital direction overrides analog input on its own axis only.
+    bool useButtonY = false, useButtonX = false;
+    inputY = get_axis_state(profile, &profile->AnalogStick_Up,    1, inputY, useButtonY);
+    inputY = get_axis_state(profile, &profile->AnalogStick_Down, -1, inputY, useButtonY);
+    inputX = get_axis_state(profile, &profile->AnalogStick_Left, -1, inputX, useButtonX);
+    inputX = get_axis_state(profile, &profile->AnalogStick_Right, 1, inputX, useButtonX);
 
     // take deadzone into account
     const double deadzone = profile->DeadzoneValue;

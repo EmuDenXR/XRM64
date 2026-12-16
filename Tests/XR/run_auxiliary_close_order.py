@@ -6,6 +6,7 @@ import subprocess
 root = Path(__file__).resolve().parents[2]
 src = root / 'Source/3rdParty/mupen64plus-video-GLideN64/src'
 out = root / 'Tests/XR/results'
+out.mkdir(exist_ok=True)
 
 def function(path, first, following):
     text = path.read_text()
@@ -18,14 +19,14 @@ fixture = r'''
 #include <cstdlib>
 #include <vector>
 #include <iostream>
-#include "@POLICY@"
 using u32=std::uint32_t;using u16=std::uint16_t;
 struct{struct{unsigned format=0,size=2,width=8,height=8,address=64;}colorImage;}gDP;
-struct{struct{int enable=1,copyAuxToRDRAM=1;}frameBufferEmulation;}config;
+constexpr unsigned hack_Snap=1;
+struct{struct{int enable=1,copyAuxToRDRAM=1;}frameBufferEmulation;struct{unsigned hacks=0;}generalEmulation;}config;
 unsigned failures=0;std::vector<int> events;
 void check(bool b){if(!b)++failures;}
 void oldState(){check(gDP.colorImage.width==8&&gDP.colorImage.address==64);}
-struct Buffer{unsigned m_startAddress=64,m_width=8,m_height=8,m_rmgxrWriteCycles=4;bool aux=true;
+struct Buffer{unsigned m_startAddress=64;bool aux=true;
 bool isAuxiliary(){return aux;}void updateEndAddress(){oldState();events.push_back(2);}}buffer;
 struct Drawer{void flush(){oldState();events.push_back(1);}}drawer;
 struct Window{Drawer&getDrawer(){return drawer;}}window;
@@ -42,14 +43,17 @@ void FrameBuffer_CopyToRDRAM(unsigned a,bool sync){oldState();check(a==64&&sync)
 #define LOG(...) ((void)0)
 @RETIRE@
 @SWITCH@
-void reset(){gDP.colorImage={0,2,8,8,64};buffers.m_pCurrent=&buffer;buffer.aux=true;buffer.m_rmgxrWriteCycles=4;
-config.frameBufferEmulation.copyAuxToRDRAM=1;events.clear();}
-int main(int argc,char**argv){
-bool enabled=argc>1&&argv[1][0]=='1';
+void reset(){gDP.colorImage={0,2,8,8,64};buffers.m_pCurrent=&buffer;buffer.aux=true;
+config={};events.clear();}
+int main(){
 reset();gDPSetColorImage(0,2,320,128);
-check(events==(enabled?std::vector<int>({1,2,3,4,5}):std::vector<int>({5})));
+check(events==std::vector<int>({1,2,3,4,5}));
+buffers.retireAuxiliaryCopyOnSwitch();check(events==std::vector<int>({1,2,3,4,5}));
+reset();gDPSetColorImage(0,2,320,64);check(events==std::vector<int>({1,2,3,4,5}));
+reset();gDPSetColorImage(0,2,641,128);check(events==std::vector<int>({5}));
 reset();gDPSetColorImage(0,2,8,64);check(events==std::vector<int>({5}));
-reset();buffer.m_rmgxrWriteCycles=5;gDPSetColorImage(0,2,320,128);check(events==std::vector<int>({5}));
+reset();config.generalEmulation.hacks=hack_Snap;gDPSetColorImage(0,2,320,128);check(events==std::vector<int>({5}));
+reset();config.frameBufferEmulation.enable=0;gDPSetColorImage(0,2,320,128);check(events==std::vector<int>({5}));
 reset();buffer.aux=false;gDPSetColorImage(0,2,320,128);check(events==std::vector<int>({5}));
 reset();config.frameBufferEmulation.copyAuxToRDRAM=0;gDPSetColorImage(0,2,320,128);check(events==std::vector<int>({5}));
 std::cout<<"failures="<<failures<<"\n";return failures?1:0;
@@ -57,17 +61,14 @@ std::cout<<"failures="<<failures<<"\n";return failures?1:0;
 '''
 env = dict(os.environ)
 env['PATH'] = 'C:/msys64/ucrt64/bin;C:/msys64/usr/bin;' + env['PATH']
-policy = (src/'RMGXRReadbackPolicy.h').as_posix()
-hook = '\tif (address != gDP.colorImage.address || width != gDP.colorImage.width ||\n\t\tsize != gDP.colorImage.size || format != gDP.colorImage.format)\n\t\tframeBufferList().retireAuxiliaryCopyOnSwitch();\n'
+hook = switch[switch.index('if (width <= 640'):switch.index('gDP.colorImage.format = format;')]
 assert switch.count(hook)==1
 wrong = switch.replace(hook,'').replace('\tframeBufferList().saveBuffer(', '\tframeBufferList().retireAuxiliaryCopyOnSwitch();\n\tframeBufferList().saveBuffer(',1)
 for label, body in [('fixed',switch),('late',wrong)]:
     cpp=out/f'auxiliary_close_{label}.cpp';exe=out/f'auxiliary_close_{label}.exe'
-    cpp.write_text(fixture.replace('@POLICY@',policy).replace('@RETIRE@',retire).replace('@SWITCH@',body))
+    cpp.write_text(fixture.replace('@RETIRE@',retire).replace('@SWITCH@',body))
     subprocess.run(['g++','-std=c++17',str(cpp),'-o',str(exe)],env=env,check=True)
-    for enabled in ([0,1] if label=='fixed' else [1]):
-        child=dict(env);child['RMG_XR_EXPERIMENTAL_AUX_CLOSE_READBACK']=str(enabled)
-        r=subprocess.run([str(exe),str(enabled)],env=child,capture_output=True,text=True)
-        print(label,enabled,r.stdout.strip(),flush=True)
-        assert r.returncode==(1 if label=='late' else 0),r.stderr
+    r=subprocess.run([str(exe)],env=env,capture_output=True,text=True)
+    print(label,r.stdout.strip(),flush=True)
+    assert r.returncode==(1 if label=='late' else 0),r.stderr
 print('PASS: production source state preserved until readback; late-read negative control fails')

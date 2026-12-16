@@ -21,7 +21,9 @@ set(RMG_INPUT_GCA_SOURCES
 
 add_library(RMG-Input-GCA SHARED ${RMG_INPUT_GCA_SOURCES})
 
-target_link_libraries(RMG-Input RMG-Core)
+if (RMG_XR)
+    target_compile_definitions(RMG-Input-GCA PRIVATE RMG_XR)
+endif()
 
 target_include_directories(RMG-Input-GCA PRIVATE 
     ${CMAKE_CURRENT_BINARY_DIR}

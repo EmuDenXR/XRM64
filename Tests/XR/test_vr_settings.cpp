@@ -59,6 +59,7 @@ bool CoreSettingsSetValue(SettingsID id,std::string profile,bool value){return C
 namespace XR {
 int activeMode=-1,requestedMode=-1;void SetLiveMode(int mode){requestedMode=mode;}int GetLiveMode(){return activeMode;}
 bool stereoWindow=false;float stereoWindowDepth=2;void SetLiveStereoWindow(bool on,float depth){stereoWindow=on;stereoWindowDepth=depth;}
+void GetLiveStereoWindow(bool& on,float& depth){on=stereoWindow;depth=stereoWindowDepth;}
 int controlsResets=0;void RequestControlsReset(){++controlsResets;}
 int cameraLock=0;void SetLiveGameCameraLock(int mode){cameraLock=mode;}int GetLiveGameCameraLock(){return cameraLock;}
 int mrMode=0,mrKeyRgb=0xff00ff;bool mrHide=true;void SetLiveMixedReality(int mode,bool hide,int key){mrMode=mode;mrHide=hide;mrKeyRgb=key;}
@@ -244,6 +245,32 @@ int main(int argc,char**argv){
  {SettingsDialog d;d.stereoWindowGroup->setChecked(true);d.stereoWindowDepth->setValue(175);assert(d.saveCurrentVRToGame());assert(RMGVRSettings::Int(SettingsID::GUI_XR_StereoWindow)==1&&near(RMGVRSettings::Float(SettingsID::GUI_XR_StereoWindowDepth),1.75f));d.stereoWindowDepth->setValue(50);}
  assert(XR::stereoWindow&&near(XR::stereoWindowDepth,1.75f));
  {SettingsDialog d;d.ShowGameVRTab();assert(d.stereoWindowGroup->isChecked()&&d.stereoWindowDepth->value()==175);}
+ // A running independent game must not leak live changes into global preferences.
+ const auto gameSnapshot=profiles;
+ XR::SetLiveGameCameraLock(2);
+ XR::SetLiveStereoWindow(true,1.25f);
+ XR::sizingActive=true;
+ XR::sizing={2.f,3.f,40.f,30.f,1,4,true};
+ {
+  SettingsDialog d;
+  d.syncQuestSizing(true);
+  assert(d.initialGameCameraLock==2&&near(d.initialWorldScale,2));
+  assert(d.xrGameCameraLockComboBox->currentIndex()==0&&d.xrWorldSizeSlider->value()==200);
+  assert(!d.stereoWindowGroup->isChecked()&&d.stereoWindowDepth->value()==200);
+  d.saveVRSettings();d.xrLiveTuningCommitted=true;
+  assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock)==0);
+  assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_StereoWindow)==0);
+  assert(near(CoreSettingsGetFloatValue(SettingsID::GUI_XR_StereoWindowDepth),2));
+  assert(near(CoreSettingsGetFloatValue(SettingsID::GUI_XR_WorldScale),1));
+  assert(profiles==gameSnapshot);
+ }
+ {
+  SettingsDialog d;d.ShowGameVRTab();
+  assert(d.xrGameCameraLockComboBox->currentIndex()==2&&d.xrWorldSizeSlider->value()==400);
+  assert(d.stereoWindowGroup->isChecked()&&d.stereoWindowDepth->value()==125);
+  d.xrLiveTuningCommitted=true;
+ }
+ XR::sizingActive=false;XR::sizing={};XR::SetLiveGameCameraLock(0);
  activeMD5="another-game";assert(RMGVRSettings::Int(SettingsID::GUI_XR_StereoWindow)==0&&near(RMGVRSettings::Float(SettingsID::GUI_XR_StereoWindowDepth),2));
  profiles=priorProfiles;values=priorValues;romOpen=false;activeMD5.clear();XR::SetLiveStereoWindow(false,2);
  }
@@ -577,7 +604,7 @@ int main(int argc,char**argv){
  // into XR or writing settings, then persist through the existing game save path.
  romOpen=true;activeMD5="20B854B239203BAF6C961B850A4A51A2";
  {
-  SettingsDialog d;const auto globalWorld=CoreSettingsGetFloatValue(SettingsID::GUI_XR_WorldScale);const auto count=XR::world.calls;
+  SettingsDialog d;d.ShowGameVRTab();const auto globalWorld=CoreSettingsGetFloatValue(SettingsID::GUI_XR_WorldScale);const auto count=XR::world.calls;
   XR::sizingActive=true;XR::sizing={2.f,3.f,40.f,30.f,1,4,true,3.f,1.25f,-.75f,25,-15,10};
   XR::sizing.backgroundEnabled=true;XR::sizing.backgroundX=.25f;XR::sizing.backgroundY=.5f;XR::sizing.backgroundDistance=12.75f;
   d.syncQuestSizing(true);
@@ -666,10 +693,11 @@ int main(int argc,char**argv){
  }
  std::cout<<"Paper Mario Tabletop Qt PASS: game-only option, independent save and reload.\n";
  std::cout<<"Quest sizing Qt PASS: current runtime sizes synchronize without feedback/writes, initial rollback, explicit per-game save, globals and foreign profiles isolated.\n";
- {const int oldMr=CoreSettingsGetIntValue(SettingsID::GUI_XR_MixedReality),oldLock=CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock);romOpen=true;XR::sizingActive=false;CoreSettingsSetValue(SettingsID::GUI_XR_GameCameraLock,0);XR::SetLiveGameCameraLock(2);
+ {const auto priorMD5=activeMD5;activeMD5="inherited-camera";
+  const int oldMr=CoreSettingsGetIntValue(SettingsID::GUI_XR_MixedReality),oldLock=CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock);romOpen=true;XR::sizingActive=false;CoreSettingsSetValue(SettingsID::GUI_XR_GameCameraLock,0);XR::SetLiveGameCameraLock(2);
   {SettingsDialog d;d.syncQuestSizing(true);assert(d.xrGameCameraLockComboBox->currentIndex()==2&&d.initialGameCameraLock==2);for(int j=0;j<20;++j){d.xrMrMode->setCurrentIndex(0);d.syncQuestSizing();d.xrMrMode->setCurrentIndex(1);d.syncQuestSizing();assert(XR::cameraLock==2&&d.xrGameCameraLockComboBox->currentIndex()==2);}d.saveVRSettings();assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock)==2);d.xrLiveTuningCommitted=true;}
   {SettingsDialog d;d.syncQuestSizing(true);d.xrMrMode->setCurrentIndex(0);}assert(XR::cameraLock==2);
-  CoreSettingsSetValue(SettingsID::GUI_XR_MixedReality,oldMr);CoreSettingsSetValue(SettingsID::GUI_XR_GameCameraLock,oldLock);XR::cameraLock=oldLock;romOpen=false;
+  CoreSettingsSetValue(SettingsID::GUI_XR_MixedReality,oldMr);CoreSettingsSetValue(SettingsID::GUI_XR_GameCameraLock,oldLock);XR::cameraLock=oldLock;romOpen=false;activeMD5=priorMD5;
  }
  {
   SettingsDialog d;assert(d.xrWorldSizeSlider->minimum()==2&&d.xrWorldSizeSlider->maximum()==6400);d.xrWorldSizeValue->setValue(1);assert(d.xrWorldSizeSlider->value()==2&&XR::world.scale==.01f);d.xrWorldSizeValue->setValue(3200);assert(XR::world.scale==32);d.xrWorldSizeValue->setValue(100);

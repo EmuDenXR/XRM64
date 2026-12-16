@@ -54,7 +54,14 @@ void main() {
         if(uRMGXRStereoWindow.z != 0.0){
             rmgxrWindowSourceZ=gl_Position.z;
             float sourceDepth=gl_Position.z/gl_Position.w;
-            rmgxrNdc.x+=clamp(uRMGXRStereoWindow.x*(sourceDepth-uRMGXRStereoWindow.y),-.04,.04)*gl_Position.w;
+            // Bring disparity to zero at the aperture and at narrower game viewport edges.
+            // Otherwise shifted surfaces can expose a strip of background at either rail.
+            float sourceX=rmgxrNdc.x/gl_Position.w;
+            float left=max(-1.0,uRMGXRStereoWindowScissor.x);
+            float right=min(1.0,uRMGXRStereoWindowScissor.z);
+            float edgeWeight=smoothstep(0.0,0.16,min(sourceX-left,right-sourceX));
+            float disparity=clamp(uRMGXRStereoWindow.x*(sourceDepth-uRMGXRStereoWindow.y),-.04,.04);
+            rmgxrNdc.x+=edgeWeight*disparity*gl_Position.w;
             rmgxrWindowSource.z=rmgxrNdc.x;
         }
         if(uRMGXRSparseSkyEnabled != 0){
@@ -84,7 +91,7 @@ void main() {
             vec4 clip=eye*ray;gl_Position=vec4(clip.xy,gl_Position.z/gl_Position.w*clip.w,clip.w);
             return;
         }
-        if(uRMGXRBackdropEdges != 0){
+        if(uRMGXRBackdropEdges == 1){
             vec2 n=rmgxrNdc/gl_Position.w;
             if(n.x<=-0.98)n.x=min(n.x,uRMGXRBackdropBounds.x);
             if(n.x>= 0.98)n.x=max(n.x,uRMGXRBackdropBounds.y);
@@ -93,6 +100,14 @@ void main() {
             rmgxrNdc=n*gl_Position.w;
         }
         vec4 rmgxrClip = rmgxrProjection * vec4(rmgxrNdc, 0.0, gl_Position.w);
+        if(uRMGXRBackdropEdges == 2 && rmgxrClip.w > 0.0){
+            vec2 n=rmgxrNdc/gl_Position.w;
+            float rail=1.02*rmgxrClip.w;
+            if(n.x<=-0.98)rmgxrClip.x=min(rmgxrClip.x,-rail);
+            if(n.x>= 0.98)rmgxrClip.x=max(rmgxrClip.x, rail);
+            if(n.y<=-0.98)rmgxrClip.y=min(rmgxrClip.y,-rail);
+            if(n.y>= 0.98)rmgxrClip.y=max(rmgxrClip.y, rail);
+        }
         float rmgxrDepthNdc = gl_Position.z / gl_Position.w;
         gl_Position = vec4(rmgxrClip.xy, rmgxrDepthNdc * rmgxrClip.w, rmgxrClip.w);
     }
@@ -242,7 +257,16 @@ uniform vec4 uRMGXRGradientColors[2];
     if(maskMain!=std::string::npos){const auto brace=source.find('{',maskMain);if(brace!=std::string::npos){source.insert(brace+1,source_depth_mask::Test);source.insert(maskMain,source_depth_mask::Declarations);}}
     const auto windowMain=source.find("void main(");
     if(windowMain!=std::string::npos){const auto brace=source.find('{',windowMain);if(brace!=std::string::npos){
-        source.insert(brace+1,"\n if(uRMGXRStereoWindow.z != 0.0 && (rmgxrWindowSource.x/rmgxrWindowSource.w<uRMGXRStereoWindowScissor.x || rmgxrWindowSource.y/rmgxrWindowSource.w<uRMGXRStereoWindowScissor.y || rmgxrWindowSource.x/rmgxrWindowSource.w>=uRMGXRStereoWindowScissor.z || rmgxrWindowSource.y/rmgxrWindowSource.w>=uRMGXRStereoWindowScissor.w || abs(rmgxrWindowSource.z/rmgxrWindowSource.w)>1.0 || abs(rmgxrWindowSource.y/rmgxrWindowSource.w)>1.0)) discard;\n");
+        // Interpolate homogeneous coordinates before clipping. A triangle can
+        // cross the scissor without any vertex on the zero-disparity edge.
+        source.insert(brace+1,R"GLSL(
+ if(uRMGXRStereoWindow.z != 0.0){
+     vec2 windowXY = rmgxrWindowSource.zy / rmgxrWindowSource.w;
+     if(any(lessThan(windowXY,uRMGXRStereoWindowScissor.xy)) ||
+        any(greaterThanEqual(windowXY,uRMGXRStereoWindowScissor.zw)) ||
+        any(greaterThan(abs(windowXY),vec2(1.0)))) discard;
+ }
+)GLSL");
         source.insert(windowMain,"uniform vec4 uRMGXRStereoWindow;\nuniform vec4 uRMGXRStereoWindowScissor;\nin highp vec4 rmgxrWindowSource;\n");
     }}
     if (windowDepth) {

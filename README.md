@@ -15,7 +15,9 @@ https://github.com/user-attachments/assets/ee7cffdd-1030-4500-aebd-4667bdc5f89b
 - Move, rotate and resize the scene with Quest Touch controllers. Adjust the world, HUD and background and save layouts and bindings per game.
 - Use Shader Hunter to hide or adjust individual visual elements.
 
-Extract the Windows ZIP and open **XRM64.exe**. Headset modes use a PC OpenXR runtime. Mixed reality uses Virtual Desktop passthrough. Compatibility varies by game and scene.
+Extract the Windows ZIP and open **XRM64.exe**. Starting with 0.1.1, the Windows app checks for updates at startup. You can manage automatic updates in **Settings → Interface**.
+
+Headset modes use a PC OpenXR runtime. Mixed reality uses Virtual Desktop passthrough. Tabletop mode is experimental. Compatibility varies by game and scene.
 
 No games are included. Bring your own game files.
 

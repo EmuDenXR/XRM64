@@ -21,6 +21,63 @@ int main(){using namespace rmgxr::screen_object;
   frame.Record({18.75f,11.75f,41.75f,31.75f});assert(frame.closed&&!frame.Object(11,lens,11.75f,31.75f,8));
   assert(!frame.Object(11,lens,189,197,8));
  }
+
+ // Tower Climb, F8 draws 96..121. An auxiliary HUD piece learned earlier
+ // can share the style and dimensions of a stage sprite before native depth.
+ {
+  constexpr std::uint64_t sharedStyle=128, rowStyle=12;
+  auto towerHistory=history;
+  towerHistory.style=rowStyle;
+  towerHistory.LearnPiece({24,36,55,67},sharedStyle);
+  Plane tower;
+  towerHistory.Configure(tower,7,320,240,lens);
+  assert(tower.stablePass);
+  struct PrefixDraw { std::array<float,4> rect; std::uint64_t style; };
+  const PrefixDraw prefix[] = {
+   {{-61,164,-30,195},sharedStyle},
+   {{82.5f,-104.25f,113.75f,-73},sharedStyle},
+   {{355.75f,41,386.75f,72},sharedStyle},
+   {{150.75f,-1.5f,173.75f,18.5f},63},
+   {{-15.5f,103.75f,17.5f,136.75f},sharedStyle},
+   {{74.25f,87.25f,137.25f,118.25f},256},
+   {{290.75f,119.5f,353.75f,150.5f},256},
+   {{108.5f,189.5f,124,197},64}
+  };
+  for(const auto& draw : prefix){
+   const auto& rect=draw.rect;
+   tower.Record(rect,draw.style);
+   if(rect[2]>0&&rect[3]>0&&rect[0]<320&&rect[1]<240)
+    tower.Pending(11,lens,rect[1],rect[3]);
+  }
+  assert(!tower.closed&&tower.pending==5);
+  const float depth=254.715164f/330.037292f;
+  assert(tower.Native(11,lens,depth,176.14f,187.33f,8)&&tower.depth==depth);
+  tower.drained=true;
+  tower.Record({90.5f,31.75f,105.75f,47},32);
+  assert(tower.Object(11,lens,31.75f,47,8));
+  tower.Record({18.75f,11.75f,41.75f,31.75f},rowStyle);
+  assert(tower.closed&&!tower.Object(11,lens,11.75f,31.75f,8));
+ }
+ // A row of stage sprites at the edge can look exactly like the final UI.
+ // Even when the first native draw fails the spatial fallback, only sprites
+ // after that draw can teach the next frame its HUD boundary.
+ {
+  RowHistory rows;Plane mixed;rows.Configure(mixed,7,320,240,lens);
+  for(float x:{18.f,48.f,78.f,108.f}){
+   mixed.Record({x,10,x+23,30},40);mixed.Pending(11,lens,10,30);
+  }
+  assert(!mixed.Native(11,lens,.7f,160,180,8)&&mixed.planarWitness);
+  assert(!rows.Observe(mixed)&&!rows.known&&!rows.pieceCount);
+  mixed.Record({18,10,41,30},12);
+  assert(!mixed.Native(11,lens,.7f,160,180,8));
+  for(float x:{48.f,78.f,108.f})mixed.Record({x,10,x+23,30},12);
+  assert(rows.Observe(mixed)&&rows.style==12&&rows.pieceCount==1&&rows.pieces[0].style==12);
+  mixed.Reset();rows.Configure(mixed,7,320,240,lens);
+  mixed.Pending(11,lens,10,30);assert(mixed.Native(11,lens,.7f,160,180,8));
+  mixed.drained=true;mixed.Record({18,10,41,30},40);
+  assert(mixed.Object(11,lens,10,30,8));
+  mixed.Record({18,10,41,30},12);assert(mixed.closed);
+ }
  // Empty VI updates do not forget the proven boundary. It never supplies a depth.
  Plane empty;assert(!history.Observe(empty)&&history.known);history.Configure(empty,7,320,240,lens);assert(empty.stablePass&&!empty.active&&empty.depth==0);
  // New title, lens or viewport cannot inherit a pass boundary.

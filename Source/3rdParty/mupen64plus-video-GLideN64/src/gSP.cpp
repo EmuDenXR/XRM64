@@ -20,6 +20,7 @@
 #include "RMGXRNativeClipPolicy.h"
 #include "DisplayWindow.h"
 #include "Graphics/OpenGLContext/RMGXRForcedProjection.h"
+#include "Graphics/OpenGLContext/RMGXRDisplayListCamera.h"
 
 using namespace std;
 using namespace graphics;
@@ -190,6 +191,8 @@ void gSPMatrix( u32 matrix, u8 param )
 	rmgxr::camera::gForcedProjection.Reset(2);
 
 	if (param & G_MTX_PROJECTION) {
+		rmgxr::camera_lock::displayListCamera.Projection(RSP.w0,
+			RSP.PCi < 18 ? RSP.PC[RSP.PCi] : 0, address, &gSP.matrix.projection[0][0], &mtx[0][0]);
 		if (param & G_MTX_LOAD)
 			CopyMatrix( gSP.matrix.projection, mtx );
 		else

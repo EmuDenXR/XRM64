@@ -19,12 +19,18 @@ struct UiPiece {
  }
 };
 struct Plane {
+ bool hiddenBackdrop=false;
  bool active=false,drained=false,closed=false,ambiguous=false,configured=false,stablePass=false,planarWitness=false,planarInvalid=false;unsigned pending=0,samples=0;
+ unsigned witnessStart=0;
  std::array<std::array<float,4>,192>objects{};std::array<std::uint64_t,192>styles{};std::uint64_t hudStyle=0;std::array<float,4>hudAnchor{};
  std::array<UiPiece,32>hudPieces{};unsigned hudPieceCount=0;
  std::uint64_t scope=0;std::array<float,16>projection{};float depth=0,top=0,bottom=0,prefixTop=1e9f,prefixBottom=-1e9f;
  std::array<std::array<float,2>,8>bands{};
  void Reset(){*this={};}
+ void Witness(){
+  if(!planarWitness)witnessStart=samples;
+  planarWitness=true;
+ }
  bool Matches(std::uint64_t key,const float*p)const{
   if(!scope||scope!=key||!p)return false;
   return CompatibleLens(projection.data(),p,stablePass&&hudStyle!=0);
@@ -42,8 +48,8 @@ struct Plane {
   prefixTop=std::min(prefixTop,t);prefixBottom=std::max(prefixBottom,b);++pending;
  }
  bool Native(std::uint64_t key,const float*p,float z,float t,float b,float gap){
-  if(ambiguous||closed||planarInvalid||!pending||!Matches(key,p)||!std::isfinite(z)||std::abs(z)>1)return false;
-  planarWitness=true;
+  if(ambiguous||closed||planarInvalid||(!pending&&!active)||!Matches(key,p)||!std::isfinite(z)||std::abs(z)>1)return false;
+  Witness();
   if(active){if(std::abs(z-depth)>.0001f){closed=true;return false;}top=std::min(top,t);bottom=std::max(bottom,b);return true;}
   if(!stablePass){
    // Still permit a dense untrained frame to witness/learn the final UI row.
@@ -56,7 +62,9 @@ struct Plane {
  }
  void Record(const std::array<float,4>&rect,std::uint64_t style=0){
   if(samples<objects.size()){objects[samples]=rect;styles[samples++]=style;}else planarInvalid=true;
-  if(stablePass){bool anchor=true;
+  // A learned HUD style can also occur in the stage prefix. Interpret it as
+  // a pass boundary only after this frame supplies native scene geometry.
+  if(stablePass&&planarWitness){bool anchor=true;
    if(hudStyle){anchor=style==hudStyle&&std::abs((rect[2]-rect[0])-(hudAnchor[2]-hudAnchor[0]))<=.5f&&
     std::abs((rect[3]-rect[1])-(hudAnchor[3]-hudAnchor[1]))<=.5f;}
    else for(unsigned i=0;i<4;++i)anchor&=std::abs(rect[i]-hudAnchor[i])<=.5f;
@@ -86,7 +94,8 @@ struct RowHistory {
   // Four consecutive equally spaced, equal-size cells in an edge band prove
   // a final UI row. Keep the first full rectangle as next-frame pass boundary.
   // Never retain the native depth or old eye camera to stabilize classification.
-  for(unsigned n=0;n+3<plane.samples;++n){const auto&a=plane.objects[n];const float w=a[2]-a[0],h=a[3]-a[1];
+  // Even a perfectly spaced edge row before native geometry can be stage art.
+  for(unsigned n=plane.witnessStart;n+3<plane.samples;++n){const auto&a=plane.objects[n];const float w=a[2]-a[0],h=a[3]-a[1];
    if(w<=0||h<=0||w>width/8.f||h>height/6.f||a[0]<0||a[1]<0||a[2]>width||a[3]>height||
       !(a[3]<=height*.25f||a[1]>=height*.75f))continue;
    const float step=(plane.objects[n+3][0]-a[0])/3.f;

@@ -1129,7 +1129,7 @@ void GraphicsDrawer::drawLine(u32 _v0, u32 _v1, float _width, u32 _flag)
 
 	f32 lineWidth = _width;
 	if (config.frameBufferEmulation.nativeResFactor == 0)
-		lineWidth *= dwnd().getScaleX();
+		lineWidth *= dwnd().getSourceScaleX();
 	else
 		lineWidth *= config.frameBufferEmulation.nativeResFactor;
 

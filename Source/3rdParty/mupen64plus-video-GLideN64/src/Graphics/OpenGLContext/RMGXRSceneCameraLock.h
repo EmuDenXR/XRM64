@@ -2,6 +2,7 @@
 #include "RMGXRNativeCameraMath.h"
 #include "RMGXRCameraProjectionFactor.h"
 #include <array>
+#include <cstdint>
 namespace rmgxr::camera_lock {
 using camera::Matrix;
 inline Matrix Identity(){Matrix m{};m[0]=m[5]=m[10]=m[15]=1;return m;}
@@ -35,20 +36,51 @@ class Tracker {
  struct Vote{Matrix pose{};unsigned count=0;};std::array<Vote,32>votes{};
  unsigned used=0,total=0,mode=0;bool trusted=false,referenceValid=false,currentValid=false,publishedInput=false,inputRecoveryPending=false;float publishedYaw=0;Matrix reference{},current{},publishedReference{},publishedCurrent{},presentedView{};bool presentedViewValid=false;
  Matrix explorationReference{};bool explorationReferenceValid=false,battleScene=false;
+ bool marioFullLock=false;
+ bool confirmedView=false;
+ unsigned matchingBasis=0;
+ bool DominantRoot()const{
+  if(!used||votes[0].count<6)return false;
+  const unsigned root=votes[0].count;
+  unsigned other=0,accounted=root;
+  for(unsigned i=1;i<used;++i){
+   other=std::max(other,votes[i].count);
+   accounted+=votes[i].count;
+  }
+  if(root<=other*2)return false;
+  if(root*2>=total)return true;
+  // SM64 draws large parts of Whomp's Fortress with the same view axes
+  // but different local origins. Use that agreement only as corroboration.
+  // Keep the first full pose, and treat untracked votes as a possible rival.
+  return marioFullLock&&root*3>=total&&matchingBasis*10>=total*9&&root>2*(total-accounted);
+ }
 public:
  void SetBattleScene(bool battle){
   if(battle==battleScene)return;
   if(battle){explorationReference=reference;explorationReferenceValid=referenceValid;referenceValid=false;}
   else {reference=explorationReference;referenceValid=explorationReferenceValid;}
   battleScene=battle;
-  used=total=0;trusted=!battle&&referenceValid;currentValid=publishedInput=presentedViewValid=false;
+  used=total=matchingBasis=0;confirmedView=false;trusted=!battle&&referenceValid;currentValid=publishedInput=presentedViewValid=false;
  }
- void Policy(unsigned next){if(next!=mode){*this={};mode=next<=2?next:0;}}
+ void Policy(unsigned next,std::uint64_t rom=0){
+  const bool mario=next==2&&(rom==0x635a2bff8b022326ULL||rom==0xa03cf036bcc1c5d2ULL);
+  if(next!=mode||mario!=marioFullLock){*this={};mode=next<=2?next:0;marioFullLock=mario;}
+ }
  void Reset(){*this={};}
  void ResetInput(){publishedInput=false;publishedYaw=0;inputRecoveryPending=true;}
  bool Enabled()const{return mode!=0;}
- void Observe(const float*p){if(!mode)return;Matrix m;if(!Rigid(p,m))return;
+ bool WantsDisplayListView()const{return marioFullLock&&!total;}
+ void ObserveDisplayListView(const float*p){
+  if(!WantsDisplayListView())return;
+  Observe(p);
+  confirmedView=total!=0;
+ }
+ void Observe(const float*p){if(!mode||confirmedView)return;Matrix m;if(!Rigid(p,m))return;
   if(!total){current=m;currentValid=trusted;}
+  // Count before bucketing so translated instances beyond the 32 slots
+  // still contribute to rotation confidence.
+  if(marioFullLock&&std::equal(current.begin(),current.begin()+12,m.begin(),
+     [](float a,float b){return std::abs(a-b)<=.001f;}))++matchingBasis;
   ++total;for(unsigned i=0;i<used;++i){bool same=true;for(unsigned j=0;j<16;++j)if(std::abs(votes[i].pose[j]-m[j])>(j>=12?.1f:.001f)){same=false;break;}if(same){++votes[i].count;return;}}
   if(used<votes.size())votes[used++]={m,1};
  }
@@ -67,8 +99,7 @@ public:
  bool InputFrame(float*c,float*r)const{if(!mode||!publishedInput||!c||!r)return false;std::copy(publishedCurrent.begin(),publishedCurrent.end(),c);std::copy(publishedReference.begin(),publishedReference.end(),r);return true;}
  void EndFrame(){
   if(!total)return;
-  unsigned other=0;for(unsigned i=1;i<used;++i)other=std::max(other,votes[i].count);
-  trusted=used&&votes[0].count>=6&&votes[0].count>other*2&&votes[0].count*2>=total;
+  trusted=confirmedView||DominantRoot();
   publishedInput=trusted&&Active()&&!inputRecoveryPending;inputRecoveryPending=false;
   if(publishedInput){publishedCurrent=current;publishedReference=reference;publishedYaw=std::remainder(std::atan2(current[8],current[0])-std::atan2(reference[8],reference[0]),6.28318530718f);publishedInput=std::isfinite(publishedYaw);}
   // If the lock was still learning during this frame, the renderer used
@@ -76,7 +107,7 @@ public:
   presentedViewValid=Active()||trusted;
   if(presentedViewValid)presentedView=Active()?reference:votes[0].pose;
   if(trusted&&!referenceValid){reference=votes[0].pose;referenceValid=true;}
-  used=total=0;currentValid=false;
+  used=total=matchingBasis=0;currentValid=confirmedView=false;
  }
 };
 }

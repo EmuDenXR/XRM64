@@ -38,6 +38,7 @@ int GetLiveMode();
 int TakeLiveModeRequest();
 void SetLiveStandaloneSbs(float size,float depth,float convergence);
 void SetLiveStereoWindow(bool enabled,float depth);
+void GetLiveStereoWindow(bool& enabled, float& depth);
 void SetLiveGameCameraLock(int mode);
 int GetLiveGameCameraLock();
 void RequestControlsReset();

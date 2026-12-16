@@ -1,6 +1,27 @@
 #pragma once
 #include "NativeCameraProjection.hpp"
 namespace XR {
+// Mario steers relative to the live game camera. The player sees the
+// locked camera through the rotated world. Express viewer-right in Mario's
+// control axes and take its perpendicular for forward. Neither depends on
+// where the level origin happens to be, nor on the miniature's size.
+inline bool MarioTabletopInput(const std::array<XrView,2>& views, XrPosef world,
+    const std::array<float,16>& current, const std::array<float,16>& reference,
+    std::array<float,4>& out) {
+    using namespace rmgxr::projection;
+    XrPosef head{};
+    if (!HeadPose(views,head) || !Normalize(world.orientation)) return false;
+    const auto visible=Multiply(InversePose(head),Multiply(PoseMatrix(world),reference));
+    const float cameraLength=std::hypot(current[0],current[8]);
+    const float groundLength=std::hypot(visible[0],visible[8]);
+    if (!std::isfinite(cameraLength) || !std::isfinite(groundLength) ||
+        cameraLength<.001f || groundLength<.02f) return false;
+    const float x=current[0]/cameraLength, z=current[8]/cameraLength;
+    const float right=(visible[0]*x+visible[8]*z)/groundLength;
+    const float forward=(visible[0]*z-visible[8]*x)/groundLength;
+    out={right,-forward,forward,right};
+    return true;
+}
 // Invert the visible ground-plane basis at the authored world origin. The
 // center-to-head ray includes translation; quaternion placement includes tilt
 // and roll. The Core bridge preserves stick magnitude after this direction map.

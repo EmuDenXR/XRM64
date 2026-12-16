@@ -37,7 +37,10 @@ int RMGXR_HUNTER_CALL stateFn(RMGXRHunterState*s){
  std::snprintf(s->gameName,sizeof(s->gameName),"%s",activeGame.c_str());const auto path=QDir::toNativeSeparators(QString::fromStdString(profileDirectory+"/RMG-XR/HunterProfiles/"+activeGame+".rmgxr-hunter.csv")).toUtf8();std::snprintf(s->profilePath,sizeof(s->profilePath),"%s",path.constData());return 1;
 }
 int RMGXR_HUNTER_CALL candidateFn(std::uint32_t i,RMGXRHunterCandidate*c){++candidateReads;if(i>=count)return 0;*c={};c->structSize=sizeof(*c);c->index=i;c->key=i+1;c->framesSeen=generation;std::strcpy(c->className,"HUD");std::strcpy(c->primitiveName,"texrect");std::strcpy(c->targetName,"main-sized");return 1;}
-int RMGXR_HUNTER_CALL commandFn(std::uint32_t command,std::uint64_t value){if(command==RMGXR_HUNTER_COMMAND_CAPTURE_TRACE)++captures;if(command==RMGXR_HUNTER_COMMAND_SET_ENABLED){enginePreview=value!=0;if(!value)++disables;}if(command==RMGXR_HUNTER_COMMAND_SELECT_KEY)selectedKey=value;if(command==RMGXR_HUNTER_COMMAND_SET_SCOPE)selectedScope=unsigned(value);return 1;}
+std::uint64_t selectionEffect=0;
+int RMGXR_HUNTER_CALL commandFn(std::uint32_t command,std::uint64_t value){
+ if(command==RMGXR_HUNTER_COMMAND_SET_PREVIEW_EFFECT)selectionEffect=value;
+ if(command==RMGXR_HUNTER_COMMAND_CAPTURE_TRACE)++captures;if(command==RMGXR_HUNTER_COMMAND_SET_ENABLED){enginePreview=value!=0;if(!value)++disables;}if(command==RMGXR_HUNTER_COMMAND_SELECT_KEY)selectedKey=value;if(command==RMGXR_HUNTER_COMMAND_SET_SCOPE)selectedScope=unsigned(value);return 1;}
 int RMGXR_HUNTER_CALL previewFn(const char*game,const char*csv,std::uint32_t bytes,std::uint32_t dirty){
  if(activeGame!=game)return 0;Profile p;std::string reason;std::istringstream in(std::string(csv,bytes));if(!rmgxr::hunter_profile::Read(in,p,reason))return 0;engineDraft=std::move(p);engineDirty=dirty!=0;++previewCalls;if(!dirty)++commits;++generation;return 1;
 }
@@ -55,14 +58,24 @@ struct HunterControlDialogTest {
   auto*e=d.profileEditor;auto*rules=e->findChild<QTableWidget*>("hunterProfileRules");auto*save=e->findChild<QPushButton*>("hunterProfileSave");auto*automatic=e->findChild<QCheckBox*>("hunterProfileEnabled");auto*action=e->findChild<QComboBox*>("hunterProfileAction");auto*size=e->findChild<QSlider*>("hunterProfileSizeSlider");auto*depth=e->findChild<QSlider*>("hunterProfileDepthSlider");auto*preview=e->findChild<QCheckBox*>("hunterProfilePreview");
   // Find -> one shared draft -> profile controls and one complete engine snapshot.
   d.renderModeComboBox->setCurrentIndex(d.renderModeComboBox->findData(8));require(rules->rowCount()==1&&engineDraft.rules[0].mode==8,"Find class not shared");d.sizeSlider->setValue(175);d.depthSlider->setValue(325);require(size->value()==175&&depth->value()==325&&engineDraft.rules[0].scale==1.75f&&engineDraft.rules[0].distance==3.25f,"Find sliders not shared");
-  require(d.hideSelectionButton->isEnabled(),"quick Hide unavailable");
-  d.hideSelectionButton->click();
-  require(engineDraft.rules.size()==1&&engineDraft.rules[0].mode==RMGXR_HUNTER_RENDER_SKIP,"quick Hide did not update the shared draft");
-  d.colorSelectionCheckBox->setChecked(true);
-  require(d.colorSelectionCheckBox->isChecked()&&!d.blinkCheckBox->isChecked(),"color preview did not select its own mode");
-  d.blinkCheckBox->setChecked(true);
-  require(d.blinkCheckBox->isChecked()&&!d.colorSelectionCheckBox->isChecked(),"flash and steady color must be exclusive");
-  d.blinkCheckBox->setChecked(false);
+  // Selection effects are temporary. The separate render action edits the shared draft.
+  auto* effects=d.selectionPreviewComboBox;
+  require(effects->isEnabled(),"selection preview unavailable");
+  const auto beforeEffects=previewCalls;
+  for(unsigned mode:{RMGXR_HUNTER_PREVIEW_HIDE,RMGXR_HUNTER_PREVIEW_COLOR,
+                     RMGXR_HUNTER_PREVIEW_FLASH,RMGXR_HUNTER_PREVIEW_OFF}){
+   const int index=effects->findData(mode);
+   require(index>=0,"missing selection preview mode");
+   effects->setCurrentIndex(index);
+   require((selectionEffect>>24)==mode&&effects->currentData().toUInt()==mode,"selection preview mode not replaced");
+   require((selectionEffect&0xffffffU)==d.selectionColor,"selection preview color not sent");
+   require(d.chooseSelectionColorButton->isEnabled()==(mode==RMGXR_HUNTER_PREVIEW_COLOR),"color picker state");
+   require(previewCalls==beforeEffects&&engineDraft.rules.size()==1&&engineDraft.rules[0].mode==8,"temporary effect edited the draft");
+  }
+  const int hide=d.renderModeComboBox->findData(RMGXR_HUNTER_RENDER_SKIP);
+  require(hide>=0&&d.renderModeComboBox->isEnabled(),"Hide action unavailable");
+  d.renderModeComboBox->setCurrentIndex(hide);
+  require(engineDraft.rules.size()==1&&engineDraft.rules[0].mode==RMGXR_HUNTER_RENDER_SKIP,"Hide action did not update the shared draft");
 
   // Profiles -> Find, immediately; no per-field engine mutation or disk write.
   action->setCurrentIndex(action->findData(10));size->setValue(225);depth->setValue(425);require(d.renderModeComboBox->currentData()==10&&d.sizeSlider->value()==225&&d.depthSlider->value()==425,"profile edits not mirrored");require(engineDraft.rules[0].mode==10&&engineDraft.rules[0].scale==2.25f&&engineDraft.rules[0].distance==4.25f&&engineDirty,"atomic preview missing parameters");

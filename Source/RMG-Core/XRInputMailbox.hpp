@@ -23,9 +23,9 @@ public:
         const float x=std::int8_t(keys>>16),y=std::int8_t(keys>>24);
         float rx=basis[0]*x+basis[1]*y,ry=basis[2]*x+basis[3]*y;
         const float magnitude=std::hypot(rx,ry),original=std::hypot(x,y);if(magnitude>1e-6f){rx*=original/magnitude;ry*=original/magnitude;}
-        const float peak=std::max(std::abs(rx),std::abs(ry)),sum=std::abs(rx)+std::abs(ry);
-        const float bound=std::min({1.f,peak>0?85.f/peak:1.f,sum>0?138.f/sum:1.f});
-        const auto px=std::uint8_t(std::int8_t(std::lround(rx*bound))),py=std::uint8_t(std::int8_t(std::lround(ry*bound)));
+        int outX, outY;
+        LimitStick(rx,ry,outX,outY);
+        const auto px=std::uint8_t(outX),py=std::uint8_t(outY);
         keys=(keys&0xffffU)|(std::uint32_t(px)<<16)|(std::uint32_t(py)<<24);
     }
     void Publish(CoreXRInputState next,Clock::time_point now=Clock::now()){

@@ -240,6 +240,11 @@ struct Phase{
  late_rows::Sequence lateImageRows;
  std::uint64_t affineModelUiScope=0;std::array<float,4> affineModelUiClip{};
  screen_object::Plane screenObjects;
+ // MR may suppress the pixels, but the authored prefix still precedes scene sprites.
+ void ObserveHiddenBackdrop(unsigned mode,two_d::Role role){
+  if(mode==1&&!world&&!geometry&&role==two_d::Role::Background)screenObjects.hiddenBackdrop=true;
+ }
+ bool ScreenObjectBackdrop()const{return background||screenObjects.hiddenBackdrop;}
  // Current-source-frame radial instrument proof; never survives Reset().
  std::uint64_t pixelImageScope=0;
  std::array<float,16> pixelImageProjection{};

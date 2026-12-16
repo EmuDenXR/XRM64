@@ -243,6 +243,57 @@ int main(int argc,char**argv){
   if(!depth)for(unsigned part=0;part<3;++part)assert(centers[0][part]==centers[1][part]);
   else {assert(centers[0][0]>centers[1][0]+1);assert(std::abs(centers[0][1]-centers[1][1])<.2);assert(centers[0][2]<centers[1][2]-1);}
  }
+ // A depth-shifted world surface that reaches the window rails must
+ // stay flush with the aperture in both eyes, even at strong stereo.
+ gDP.scissor.ulx=0;gDP.scissor.uly=0;gDP.scissor.lrx=320;gDP.scissor.lry=240;
+ for(float tilt:{0.f,.35f}){
+  clear();rmgxr::stereo_window::Set(1,6.f);
+  for(auto& m:gDirectProjection){m={};m[0]=m[5]=.65f;m[3]=tilt;m[15]=1;}
+  const float w=200.f,z=(-mario[10]+mario[14]/w)*w;
+  const float vertices[]={-w,-w,z,w,w,-w,z,w,-w,w,z,w,w,w,z,w};
+  gpu->glBindBuffer(GL_ARRAY_BUFFER,vbo);
+  gpu->glBufferData(GL_ARRAY_BUFFER,sizeof(vertices),vertices,GL_STATIC_DRAW);
+  shader.setUniformValue("colour",QVector4D(1,0,0,1));
+  DrawStereoWindow(shader.programId(),[&]{gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},true,0,true);
+  for(auto f:gEyeFramebuffers[0]){
+   const auto pixels=read(f);
+   const auto red=[&](unsigned x){return pixels[((kEyeHeight/2)*kEyeWidth+x)*4]>200;};
+   for(float srcX:{-.985f,.985f}){
+    const float projected=.65f*srcX/(1.f+tilt*srcX);
+    const auto x=static_cast<unsigned>((projected+1.f)*.5f*kEyeWidth);
+    assert(red(x));
+   }
+   const auto outside=static_cast<unsigned>((1.f+.65f*1.04f/(1.f+tilt*1.04f))*.5f*kEyeWidth);
+   assert(!red(outside));
+  }
+ }
+ // A triangle crossing the crop has no vertex on the edge. The horizontal
+ // clip must follow the final projected position, including for inset games.
+ for(int inset:{0,40}){
+  gDP.scissor.ulx=inset;gDP.scissor.lrx=320-inset;
+  const float edge=1.f-inset/160.f;
+  for(float side:{-1.f,1.f}){
+   clear();rmgxr::stereo_window::Set(1,6.f);
+   for(auto&m:gDirectProjection){m={};m[0]=m[5]=.65f;m[15]=1;}
+   const float w=200.f,z=-mario[10]*w+mario[14];
+   const float a=side*(edge+.5f)*w,b=side*(edge-.2f)*w;
+   const float vertices[]={a,-w,z,w,b,-w,z,w,a,w,z,w,b,w,z,w};
+   gpu->glBindBuffer(GL_ARRAY_BUFFER,vbo);
+   gpu->glBufferData(GL_ARRAY_BUFFER,sizeof(vertices),vertices,GL_STATIC_DRAW);
+   shader.setUniformValue("colour",QVector4D(1,0,0,1));
+   DrawStereoWindow(shader.programId(),[&]{gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},true,0,true);
+   for(auto f:gEyeFramebuffers[0]){
+    const auto pixels=read(f);
+    for(unsigned x=0;x<kEyeWidth;++x){
+     const float pos=side*((x+.5f)*2.f/kEyeWidth-1.f)/.65f;
+     if(pos<edge-.1f)continue;
+     const bool red=pixels[((kEyeHeight/2)*kEyeWidth+x)*4]>200;
+     assert(red==(pos<edge));
+    }
+   }
+  }
+ }
+ gDP.scissor.ulx=0;gDP.scissor.lrx=320;
  // Expansion, auxiliary/copy producers and the clipped source pass have
  // distinct ownership. No independent native/HUD fallback after dispatch.
  for(unsigned route=0;route<3;++route)for(unsigned role=0;role<3;++role){

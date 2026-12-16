@@ -26,9 +26,7 @@ inline CoreXRInputState Map(const Controls& in){
     // N64 octagonal gate: 85 cardinal, approximately 69 diagonal.
     const float nx=x/radius,ny=y/radius;
     const float gate=std::min(85.f/std::max(std::abs(nx),std::abs(ny)),138.f/(std::abs(nx)+std::abs(ny)));
-    out.x=std::lround(nx*length*gate);out.y=std::lround(ny*length*gate);
-    // Independent rounding can otherwise put a diagonal one unit outside.
-    if(std::abs(out.x)+std::abs(out.y)>138){if(std::abs(out.x)>=std::abs(out.y))out.x-=out.x>0?1:-1;else out.y-=out.y>0?1:-1;}
+    rmgxr::input::LimitStick(nx*length*gate,ny*length*gate,out.x,out.y);
     return out;
 }
 // Physical inputs: A, B, X, Y, menu, right click, left/right trigger, left/right grip.
@@ -48,9 +46,12 @@ inline CoreXRInputState MapBindings(const Controls&in,const Bindings&b){
         if(mode==3)return;
         CoreXRInputState v;
         if(mode==1){c.rx=x;c.ry=y;c.lx=c.ly=0;v=Map(c);}else{c.dpad=mode==2;v=Map(c);}
-        out.buttons|=v.buttons;out.x=std::clamp(out.x+v.x,-85,85);out.y=std::clamp(out.y+v.y,-85,85);
+        out.buttons|=v.buttons;out.x+=v.x;out.y+=v.y;
     };
-    stick(in.lx,in.ly,in.dpad?2:b.left);stick(in.rx,in.ry,b.right);return out;
+    stick(in.lx,in.ly,in.dpad?2:b.left);stick(in.rx,in.ry,b.right);
+    if(!in.dpad && b.left==0 && b.right==0)
+        rmgxr::input::LimitStick(out.x,out.y,out.x,out.y);
+    return out;
 }
 
 }

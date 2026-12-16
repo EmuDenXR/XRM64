@@ -93,6 +93,10 @@ int main(){
  b={};b.left=1;b.right=0;c={};c.active=true;c.lx=1;c.ry=1;n=MapBindings(c,b);assert(n.buttons==256&&n.y==85&&n.x==0);
  b.buttons.fill(0);b.left=b.right=3;c.a=c.b=c.x=c.cUp=true;c.z=c.r=c.l=c.rightGrip=1;n=MapBindings(c,b);assert(n.buttons==0&&n.x==0&&n.y==0);
  b={};assert(Bindings::Unpack(b.Pack()).Pack()==b.Pack());
+ b.left=b.right=0;c={};c.active=c.a=true;c.lx=c.ry=1;
+ n=MapBindings(c,b);assert(n.x==69&&n.y==69&&n.buttons==128);
+ c.ry=0;c.rx=-1;n=MapBindings(c,b);assert(n.x==0&&n.y==0);
+ c.rx=1;n=MapBindings(c,b);assert(n.x==85&&n.y==0);
  for(int i=0;i<10;++i)for(int target=0;target<=14;++target){b={};b.buttons.fill(0);b.buttons[i]=target;c={};c.active=true;
   switch(i){case 0:c.a=true;break;case 1:c.b=true;break;case 2:c.x=true;break;case 3:c.cUp=true;break;case 4:c.start=true;break;case 5:c.rightClick=true;break;case 6:c.z=1;break;case 7:c.r=1;break;case 8:c.l=1;break;case 9:c.rightGrip=1;break;}
   assert(MapBindings(c,b).buttons==(target?1u<<(target-1):0));}
@@ -100,6 +104,9 @@ int main(){
  mailbox.Enable(false);assert(!mailbox.Read(state,now));mailbox.Enable(true);assert(!mailbox.Read(state,now));
  std::uint32_t physical=64U|(85U<<16);rmgxr::input::Mailbox::Merge({true,128,0,0},physical);assert(physical==(192U|(85U<<16)));rmgxr::input::Mailbox::Merge({true,16,0,85},physical);assert((physical>>16)==85);rmgxr::input::Mailbox::Merge({true,0,-85,85},physical);assert(std::int8_t(physical>>16)==-85&&std::int8_t(physical>>24)==85);
  // Heading correction follows merge, so physical and Quest sticks rotate once.
+ mailbox.CameraBasis(true,.9997852445f,.0207245685f,-.0207245685f,.9997852445f,now);
+ std::uint32_t diagonal=(53U<<16)|(85U<<24)|128U;mailbox.Transform(diagonal,now);
+ assert((diagonal&0xffff)==128&&std::abs(std::int8_t(diagonal>>16))+std::abs(std::int8_t(diagonal>>24))<=138);
  mailbox.CameraYaw(true,1.57079632679f,now);std::uint32_t forward=0x91U|(85U<<24);mailbox.Transform(forward,now);assert((forward&0xffff)==0x91&&std::int8_t(forward>>16)==-85&&std::int8_t(forward>>24)==0);
  mailbox.CameraYaw(true,-1.57079632679f,now);forward=85U<<24;mailbox.Transform(forward,now);assert(std::int8_t(forward>>16)==85&&std::int8_t(forward>>24)==0);
  forward=85U<<24;mailbox.Transform(forward,now+std::chrono::milliseconds(251));assert(forward==(85U<<24));mailbox.CameraYaw(true,NAN,now);mailbox.Transform(forward,now);assert(forward==(85U<<24));mailbox.CameraYaw(false,1,now);mailbox.Transform(forward,now);assert(forward==(85U<<24));

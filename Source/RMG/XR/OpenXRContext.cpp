@@ -283,6 +283,11 @@ void SetLiveMixedReality(int mode,bool hideBackdrop,int keyRgb){
 }
 void RequestRecenter(){g_recenterRequests.fetch_add(1,std::memory_order_relaxed);}
 void SetLiveStereoWindow(bool enabled,float depth){g_liveStereoWindow.store(enabled?1:0);g_liveStereoWindowDepth.store(std::isfinite(depth)?std::clamp(depth,0.f,3.f):2.f);}
+void GetLiveStereoWindow(bool& enabled, float& depth)
+{
+    enabled = g_liveStereoWindow.load() != 0;
+    depth = g_liveStereoWindowDepth.load();
+}
 void SetLiveMode(int mode){rmgxr::live_mode::Request(mode);}
 void ToggleLiveVr(int configuredMode){rmgxr::live_mode::ToggleVr(configuredMode);}
 int GetLiveMode(){const int pending=rmgxr::live_mode::pending.load(std::memory_order_acquire);return pending>=0?pending:rmgxr::live_mode::active.load(std::memory_order_acquire);}
@@ -3890,10 +3895,11 @@ bool OpenXRContext::Initialize(QOpenGLContext* openGLContext, QWindow* window, i
     impl->window = window;
     const int configuredMode = modeOverride>=0?modeOverride:RMGVRSettings::Mode();
     rmgxr::live_mode::RememberVr(configuredMode);
-    rmgxr::live_mode::active.store(configuredMode,std::memory_order_release);
     impl->standaloneSbs=configuredMode==7;
     CoreRomHeader romHeader{};
     const bool hasRomHeader=CoreHasRomOpen()&&CoreGetCurrentRomHeader(romHeader);
+    impl->directMario64=hasRomHeader&&((romHeader.CRC1==0x635a2bffU&&romHeader.CRC2==0x8b022326U)||
+        (romHeader.GameID.compare(0,3,"NSM")==0&&romHeader.Name.compare(0,14,"SUPER MARIO 64")==0));
     impl->directPaperMarioSupported=hasRomHeader&&
         rmgxr::paper_tabletop::Supported(romHeader.CRC1,romHeader.CRC2);
     // Ogre Battle 64 USA 1.0 composites its painted room, actors and dialogue
@@ -3934,9 +3940,7 @@ bool OpenXRContext::Initialize(QOpenGLContext* openGLContext, QWindow* window, i
         RMGVRSettings::Float(SettingsID::GUI_XR_StereoConvergence), 0.0f, 1.0f);
     if(impl->liveSessionSettings.Begin(modeOverride<0)){
     SetLiveDesktopDisplay(CoreSettingsGetIntValue(SettingsID::GUI_XR_DesktopDisplay));
-    SetLiveStereoWindow(RMGVRSettings::Int(SettingsID::GUI_XR_StereoWindow)!=0,RMGVRSettings::Float(SettingsID::GUI_XR_StereoWindowDepth));
     SetLiveStandaloneSbs(RMGVRSettings::Float(SettingsID::GUI_XR_SbsImageSize),RMGVRSettings::Float(SettingsID::GUI_XR_SbsDepth),RMGVRSettings::Float(SettingsID::GUI_XR_SbsConvergence));
-    SetLiveGameCameraLock(RMGVRSettings::Int(SettingsID::GUI_XR_GameCameraLock));
     SetLiveWorldRotation(RMGVRSettings::Float(SettingsID::GUI_XR_WorldYaw),RMGVRSettings::Float(SettingsID::GUI_XR_WorldPitch),RMGVRSettings::Float(SettingsID::GUI_XR_WorldRoll));
     SetLiveWorld(RMGVRSettings::Float(SettingsID::GUI_XR_WorldScale),RMGVRSettings::Float(SettingsID::GUI_XR_WorldOffsetX),RMGVRSettings::Float(SettingsID::GUI_XR_WorldOffsetY),RMGVRSettings::Float(SettingsID::GUI_XR_WorldDepth));
     SetLiveBackground(RMGVRSettings::Int(SettingsID::GUI_XR_BackgroundScreen),RMGVRSettings::Int(SettingsID::GUI_XR_BackgroundPlacement),RMGVRSettings::Float(SettingsID::GUI_XR_BackgroundWidth),RMGVRSettings::Float(SettingsID::GUI_XR_BackgroundImageHeight),RMGVRSettings::Float(SettingsID::GUI_XR_BackgroundDistance),RMGVRSettings::Float(SettingsID::GUI_XR_BackgroundOffsetX),RMGVRSettings::Float(SettingsID::GUI_XR_BackgroundOffsetY),RMGVRSettings::Int(SettingsID::GUI_XR_BackgroundCopies),RMGVRSettings::Float(SettingsID::GUI_XR_BackgroundParallax));
@@ -3959,6 +3963,7 @@ bool OpenXRContext::Initialize(QOpenGLContext* openGLContext, QWindow* window, i
     if(impl->standaloneSbs){
         if(!impl->gl)return false;impl->initialized=true;
         if(!impl->InstallDirectBridge()){impl->Destroy();return false;}
+        rmgxr::live_mode::active.store(configuredMode,std::memory_order_release);
         LogInfo("1.00A Standalone Half-SBS initialized without OpenXR runtime or session");return true;
     }
     if (impl->gl == nullptr ||
@@ -3974,14 +3979,13 @@ bool OpenXRContext::Initialize(QOpenGLContext* openGLContext, QWindow* window, i
     quest::ApplySavedBindings();
     if(impl->questActions.Initialize(impl->instance,impl->session))LogInfo("1.09A QUEST-INPUT Touch actions attached; player 1, left stick move, right stick C");
     else LogInfo("1.09A QUEST-INPUT unavailable; physical controller input retained");
-    SetLiveMixedReality(CoreSettingsGetIntValue(SettingsID::GUI_XR_MixedReality),
-        CoreSettingsGetBoolValue(SettingsID::GUI_XR_MRHideBackdrop),CoreSettingsGetIntValue(SettingsID::GUI_XR_MRKeyRgb));
     CoreXRInputSetEnabled(CoreSettingsGetBoolValue(SettingsID::GUI_XR_QuestControllers));
     impl->initialized = true;
     if (impl->DirectRequested() && !impl->InstallDirectBridge()) {
         impl->Destroy();
         return false;
     }
+    rmgxr::live_mode::active.store(configuredMode,std::memory_order_release);
     LogInfo(std::string("OpenXR initialized for ") + impl->ModeName() +
             ". Waiting for the runtime to start the session.");
     return true;
@@ -4000,7 +4004,17 @@ void OpenXRContext::Shutdown()
 
 void OpenXRContext::ResetLiveSettings(){
     impl->liveSessionSettings.Reset();
+    // A ROM starts on the desktop until the requested backend succeeds.
+    rmgxr::live_mode::active.store(0,std::memory_order_release);
+    // These controls are live even on a Flat boot. Seed them once per ROM,
+    // preserving previews across subsequent OpenXR and SBS switches.
+    SetLiveStereoWindow(RMGVRSettings::Int(SettingsID::GUI_XR_StereoWindow)!=0,
+        RMGVRSettings::Float(SettingsID::GUI_XR_StereoWindowDepth));
+    SetLiveGameCameraLock(RMGVRSettings::Int(SettingsID::GUI_XR_GameCameraLock));
+    SetLiveMixedReality(CoreSettingsGetIntValue(SettingsID::GUI_XR_MixedReality),
+        CoreSettingsGetBoolValue(SettingsID::GUI_XR_MRHideBackdrop),CoreSettingsGetIntValue(SettingsID::GUI_XR_MRKeyRgb));
     std::lock_guard<std::mutex> lock(g_questSizingMutex);
+    InvalidateQuestSizingLocked();
     g_liveHudRotation={};
     g_liveBackgroundRotation={};
     g_liveHudRotationReady=false;

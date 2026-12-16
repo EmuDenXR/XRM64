@@ -132,6 +132,7 @@ bool DirectCheck(XrResult result, const char* label) {
 
 #include "DirectControlsReset.inl"
 using LockedInputFrameQuery=int(*)(float*,float*);LockedInputFrameQuery directLockedInputFrameQuery=nullptr;
+bool directMario64=false,directWorldRotated=false;
 XrPosef directInputWorldAnchor{};float directInputWorldScale=1;
 using LockedInputQuery=int(*)(float*);LockedInputQuery directLockedInputQuery=nullptr;
 unsigned directCameraLock=0;unsigned directMrMode=0;bool directMrHide=true,directMrBackdrop=false;
@@ -215,6 +216,7 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
             ApplyDirectRecenter();
             if (!nativeAnchorValid) nativeAnchorValid=rmgxr::projection::HeadPose(directViews,nativeAnchor);
             const auto placement=rmgxr::projection::ClampWorld({g_liveWorldScale.load(std::memory_order_relaxed),g_liveWorldX.load(std::memory_order_relaxed),g_liveWorldY.load(std::memory_order_relaxed),g_liveWorldDepth.load(std::memory_order_relaxed),g_liveWorldYaw.load(),g_liveWorldPitch.load(),g_liveWorldRoll.load()});
+            directWorldRotated=std::abs(placement.yaw)>.001f||std::abs(placement.pitch)>.001f||std::abs(placement.roll)>.001f;
             const auto worldAnchor=rmgxr::projection::PlaceWorld(nativeAnchor,placement);directInputWorldAnchor=worldAnchor;directInputWorldScale=placement.scale;
             if (!nativeAnchorValid || !rmgxr::projection::BuildNative(directViews,worldAnchor,
                      unitsPerMeter,directNativeProjection,placement.scale)) return false;
@@ -539,7 +541,21 @@ bool RenderDirectFrame(bool forceSourceComplete=false) {
     }
     directMenuActive=presentationMode!=0;
     std::array<float,16> inputCurrent{},inputReference{};std::array<float,4> inputBasis{1,0,0,1};
-    const bool fixedInput=directNativeFrame&&directViewsValid&&directCameraLock&&!directMenuActive&&directMrMode!=2&&directLockedInputFrameQuery&&directLockedInputFrameQuery(inputCurrent.data(),inputReference.data())&&sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&!directFatal&&directState.shouldRender&&questResize.Target()==0&&XR::FixedWorldInput(directViews,directInputWorldAnchor,directInputWorldScale,NativeUnitsPerMeter(),inputCurrent,inputReference,inputBasis);
+    const bool inputReady=directNativeFrame&&directViewsValid&&!directMenuActive&&!directStereoWindow&&directMrMode!=2&&
+        sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&!directFatal&&directState.shouldRender&&questResize.Target()==0;
+    bool fixedInput=false;
+    if(inputReady&&directMario64&&!directCameraLock&&directMrMode==1&&directWorldRotated){
+        // Follow mode already steers in camera coordinates. Only the placement
+        // relative to the headset needs to be undone.
+        std::array<float,16> camera{};
+        camera[0]=camera[5]=camera[10]=camera[15]=1;
+        fixedInput=XR::MarioTabletopInput(directViews,directInputWorldAnchor,camera,camera,inputBasis);
+    }else if(inputReady&&directCameraLock&&directLockedInputFrameQuery&&
+             directLockedInputFrameQuery(inputCurrent.data(),inputReference.data())){
+        fixedInput=directMario64
+            ? XR::MarioTabletopInput(directViews,directInputWorldAnchor,inputCurrent,inputReference,inputBasis)
+            : XR::FixedWorldInput(directViews,directInputWorldAnchor,directInputWorldScale,NativeUnitsPerMeter(),inputCurrent,inputReference,inputBasis);
+    }
     CoreXRInputSetCameraBasis(fixedInput,inputBasis[0],inputBasis[1],inputBasis[2],inputBasis[3]);
     if(directMenuActive)directLastPairValid=false;
     directMenuCopied=directMenuActive&&CopyDirectMenu();

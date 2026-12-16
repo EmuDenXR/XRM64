@@ -47,6 +47,8 @@ int main(int argc, char** argv)
     assert(NewestRelease({ReleaseFixture("0.1")}, "0.1.0-preview.2")->version == "0.1");
     assert(!NewestRelease({ReleaseFixture("0.1")}, "0.1.0"));
     assert(!NewestRelease({ReleaseFixture("0.1.1")}, "0.1.1"));
+    assert(NewestRelease({ReleaseFixture("0.1.1"), ReleaseFixture("0.1.2")}, "0.1.1")->version == "0.1.2");
+    assert(!NewestRelease({ReleaseFixture("0.1.2")}, "0.1.2"));
 
     QTemporaryDir directory;
     assert(directory.isValid());

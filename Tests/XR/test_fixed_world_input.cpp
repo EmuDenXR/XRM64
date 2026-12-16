@@ -17,6 +17,50 @@ int main(){
   ++checked;
  }
  assert(checked>60);
+ // SM64: rotating the world and changing Lakitu's heading independently
+ // must leave stick up pointing away and stick right towards viewer right.
+ {
+  std::array<XrView,2> eyes{};
+  for(auto& eye:eyes) eye.pose.orientation.w=1;
+  auto ref=PoseMatrix(XrPosef{WorldRotation(0,0,0),{3000,0,7000}});
+  XrPosef table{WorldRotation(0,0,0),{0,-1,-2}};
+  std::array<float,4> basis{};
+  for(float yaw:{-180.f,-90.f,-45.f,0.f,45.f,90.f,180.f})
+  for(float heading:{-90.f,0.f,70.f,180.f})
+  for(float viewer:{-35.f,0.f,45.f}){
+   for(auto& eye:eyes)eye.pose.orientation=WorldRotation(viewer,-35,0);
+   table.orientation=WorldRotation(yaw,0,0);
+   // A game view matrix applies world heading before local pitch.
+   auto live=PoseMatrix(XrPosef{QuaternionProduct(WorldRotation(0,22,0),WorldRotation(heading,0,0)),{}});
+   assert(XR::MarioTabletopInput(eyes,table,live,ref,basis));
+   const float angle=(yaw-viewer-heading)*.01745329252f;
+   assert(std::abs(basis[0]-std::cos(angle))<1e-5f&&std::abs(basis[1]-std::sin(angle))<1e-5f);
+   assert(std::abs(basis[2]+basis[1])<1e-5f&&std::abs(basis[3]-basis[0])<1e-5f);
+  }
+  for(auto& eye:eyes)eye.pose.orientation=WorldRotation(0,-45,0);
+  table.orientation=WorldRotation(90,0,0);
+  assert(XR::MarioTabletopInput(eyes,table,ref,ref,basis));
+  rmgxr::input::Mailbox input;
+  input.CameraBasis(true,basis[0],basis[1],basis[2],basis[3]);
+  std::uint32_t up=0x32000090U;
+  input.Transform(up);assert(up==0x00320090U);
+  auto moved=ref;moved[12]=-7000;moved[14]=-500;
+  table.position={3,-2,-8};std::array<float,4> after{};
+  assert(XR::MarioTabletopInput(eyes,table,ref,moved,after)&&after==basis);
+  // Follow normally: the N64 game already accounts for Lakitu.
+  const auto identity=PoseMatrix(XrPosef{WorldRotation(0,0,0),{}});
+  for(float yaw:{-90.f,90.f,180.f}){
+   table.orientation=WorldRotation(yaw,0,0);
+   assert(XR::MarioTabletopInput(eyes,table,identity,identity,basis));
+   input.CameraBasis(true,basis[0],basis[1],basis[2],basis[3]);
+   std::uint32_t keys=0x32000090U;
+   input.Transform(keys);
+   assert(keys==(yaw==-90.f?0x00ce0090U:yaw==90.f?0x00320090U:0xce000090U));
+  }
+  table.orientation={};assert(!XR::MarioTabletopInput(eyes,table,ref,ref,after));
+  table.orientation=WorldRotation(0,0,90);assert(!XR::MarioTabletopInput(eyes,table,ref,ref,after));
+ }
+ std::cout<<"SM64 tabletop PASS: 84 camera/world/head combinations, offscreen origin, packed stick and invalid orientations\n";
  rmgxr::input::Mailbox mailbox;mailbox.CameraBasis(true,2,.5f,-.3f,4);std::uint32_t stick=0x90U|(30U<<16)|(40U<<24);mailbox.Transform(stick);assert((stick&0xffffU)==0x90);assert(std::abs(std::hypot(float(std::int8_t(stick>>16)),float(std::int8_t(stick>>24)))-50)<1);
  std::cout<<"Fixed world input PASS: perspective screen derivative oracle across world yaw/pitch/roll/XY, head pose and camera heading; analog magnitude/buttons retained.\n";
 }

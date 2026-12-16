@@ -3,6 +3,7 @@
 #include "DebugDump.h"
 #include "RSP.h"
 #include "Graphics/OpenGLContext/RMGXRForcedProjection.h"
+#include "Graphics/OpenGLContext/RMGXRDisplayListCamera.h"
 #include "RDP.h"
 #include "N64.h"
 #include "uCodes/F3D.h"
@@ -156,6 +157,7 @@ void RSP_ProcessDList()
         gSP.matrix.rmgxrDmaAnchorValid=false;
         std::fill(std::begin(gSP.matrix.rmgxrDmaMatrix),std::end(gSP.matrix.rmgxrDmaMatrix),false);
 		rmgxr::camera::gForcedProjection.Reset(6);
+		rmgxr::camera_lock::displayListCamera = {};
 		gSP.status[0] = gSP.status[1] = gSP.status[2] = gSP.status[3] = 0;
 		gSP.geometryMode = 0U;
 		memset(&gSP.lookat, 0, sizeof(gSPInfo::lookat));
@@ -228,6 +230,7 @@ void RSP_SetDefaultState()
 {
 	memset(&gSP, 0, sizeof(gSPInfo));
 	rmgxr::camera::gForcedProjection.Reset(7);
+	rmgxr::camera_lock::displayListCamera = {};
 
 	gSPTexture(1.0f, 1.0f, 0, 0, TRUE);
 	gDP.loadTile = &gDP.tiles[7];

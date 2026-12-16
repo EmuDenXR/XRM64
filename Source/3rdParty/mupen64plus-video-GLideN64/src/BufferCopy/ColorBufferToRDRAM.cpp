@@ -81,7 +81,7 @@ bool ColorBufferToRDRAM::_prepareCopy(u32& _startAddress)
 		u32 x0 = 0;
 		u32 width;
 		if (config.frameBufferEmulation.nativeResFactor == 0 && m_pCurFrameBuffer->m_scale != 1.0f) {
-			const u32 screenWidth = wnd.getWidth();
+			const u32 screenWidth = wnd.getSourceWidth();
 			width = screenWidth;
 			if (wnd.isAdjustScreen()) {
 				width = static_cast<u32>(screenWidth*wnd.getAdjustScale());

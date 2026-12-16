@@ -126,13 +126,19 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
   const GLint cloudEye=cloud?glGetUniformLocation(program,"uRMGXRCloudEye"):-1,cloudWrap=cloud?glGetUniformLocation(program,"uRMGXRCloudWrap"):-1;
   for(unsigned eye=0;eye<2;++eye){
    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,gEyeFramebuffers[gRenderBank][eye]);glViewport(0,0,kEyeWidth,kEyeHeight);
-   std::array<float,4> bounds{};const bool cover=lens&&!authoredRaster&&!sourceCloud&&fullSource&&edgeFlag>=0&&edgeBounds>=0&&backdrop::CoverBounds(transforms[eye],bounds);
+   std::array<float,4> bounds{};
+   const bool canExtend=lens&&!authoredRaster&&!sourceCloud&&fullSource&&edgeFlag>=0&&edgeBounds>=0;
+   const bool extendSource=canExtend&&backdrop::CoverBounds(transforms[eye],bounds);
+   const bool extendClip=canExtend&&!extendSource&&!cloud&&!gradient&&!sparse&&backdrop::CanExtendClipEdges(transforms[eye]);
+   const bool cover=extendSource||extendClip;
    using Cover=::rmgxr::inspector::Cover;
    ::rmgxr::inspector::RouteCover(eye,sparse?Cover::SparseSphere:cloud?Cover::CylindricalSprites:gradient?Cover::GradientSphere:sourceCloud?Cover::AuthoredRaster:!lens?Cover::RuntimePlane:authoredRaster?Cover::AuthoredRaster:!fullSource?Cover::SourceScissor:
        edgeFlag<0||edgeBounds<0?Cover::ShaderUnavailable:cover?Cover::Extended:Cover::InvalidDomain);
    if(gradientFlag>=0)SetIntegerUniform(program,uniform_locations::Slot::GradientEnabled,gradient?1:0);
    if(gradient)glUniform4fv(gradientRays,3,rays[eye].data());
-   if(edgeFlag>=0)SetIntegerUniform(program,uniform_locations::Slot::BackdropEdges,cover?1:0);if(cover){glUniform4fv(edgeBounds,1,bounds.data());glDisable(GL_SCISSOR_TEST);}
+   if(edgeFlag>=0)SetIntegerUniform(program,uniform_locations::Slot::BackdropEdges,extendClip?2:extendSource?1:0);
+   if(extendSource)glUniform4fv(edgeBounds,1,bounds.data());
+   if(cover)glDisable(GL_SCISSOR_TEST);
    else if(!gradient&&!cloud&&!sourceCloud&&!sparse&&state.enabled[3]){const auto box=raster_mapping::ProjectScissor(state.viewport,scissor,source,transforms[eye].data(),kEyeWidth,kEyeHeight);glEnable(GL_SCISSOR_TEST);glScissor(box[0],box[1],box[2],box[3]);}
    glUniform4fv(matrix,4,transforms[eye].data());
    if(sparseFlag>=0)glUniform1i(sparseFlag,sparse?1:0);if(sparse)glUniform4fv(sparseEye,4,gNativeClipFromGameView[eye].data());

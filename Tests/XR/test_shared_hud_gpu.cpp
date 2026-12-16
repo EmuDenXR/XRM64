@@ -62,7 +62,7 @@ void ResetStereoPass(GLint p){rmgxr::uniform_locations::Local().SetInteger(unsig
 #define glClearColor gpu->glClearColor
 #define glClearDepth gpu->glClearDepthf
 #define glClear gpu->glClear
-#include "NativeHudDraw.inl"
+#include "fixtures/native_hud_draw.h"
 #undef glGetFloatv
 #undef glColorMask
 #undef glClearColor
@@ -165,6 +165,14 @@ void main(){
  auto clear=[&]{gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[0]);gpu->glDisable(GL_SCISSOR_TEST);gpu->glClearColor(0,0,0,0);gpu->glClear(GL_COLOR_BUFFER_BIT);gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[1]);};
  auto draw=[&](bool hud){DrawHud(p.programId(),[&]{gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,1,hud);};
  auto read=[&](int x,int y){std::array<unsigned char,4>v{};gpu->glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo[0]);gpu->glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,v.data());return v;};
+ // Compare the same pixels using one transfer per rendered image. Synchronous
+ // single-pixel reads inside the loops stall the GPU thousands of times.
+ auto readFrame=[&]{
+  std::vector<std::array<unsigned char,4>> pixels(128*96);
+  gpu->glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo[0]);
+  gpu->glReadPixels(0,0,128,96,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+  return pixels;
+ };
  // Default pass deliberately preserves the original coverage alpha: this is
  // the regression's black rectangle, reproduced with the actual blender code.
  clear();draw(false);assert(read(57,77)[3]==255);
@@ -310,7 +318,8 @@ void main(){
   assert(sources==1&&huds==1);
   const float left=(-23.2963619f/30*152+152)/384*128,right=(-21.5117874f/30*152+152)/384*128;
   const float bottom=(1-(13.2598248f/30*-112+112)/224)*96,top=(1-(21.0253315f/30*-112+112)/224)*96;
-  unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){const auto px=read(x,y);const bool inside=x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;
+  const auto framePixels=readFrame();
+  unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){const auto px=framePixels[y*128+x];const bool inside=x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;
    if(inside){assert(std::abs(int(px[0])-48)<=2&&std::abs(int(px[1])-96)<=2&&std::abs(int(px[2])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}
   assert(seen>0);
   std::cout<<"Animated homogeneous ortho icon GPU PASS: captured W30/source viewport, variable Z, texture alpha with vertex alpha0, source/HUD once, correct screen footprint and transparent outside\n";
@@ -335,7 +344,8 @@ void main(){
    unsigned sources=0,huds=0;DrawHud(logo.programId(),[&]{GLint f;gpu->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&f);if(f==GLint(fbo[0]))++huds;else if(f==GLint(fbo[1]))++sources;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,true,true);assert(sources==1&&huds==1);
    const float left=(-.685727f*152+152)/304*128,right=(-.457151324f*152+152)/304*128;
    const float bottom=(1-(-.495925099f*114+114)/228)*96,top=(1-(-.801404715f*114+114)/228)*96;
-   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=read(x,y);bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
+   const auto framePixels=readFrame();
+   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=framePixels[y*128+x];bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
    GLboolean mask;gpu->glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);assert(!mask&&gpu->glIsEnabled(GL_DEPTH_TEST));
   }
   gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[0]);gpu->glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,0);gpu->glDeleteRenderbuffers(1,&depth);gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[1]);gpu->glDepthMask(GL_TRUE);gpu->glEnable(GL_SCISSOR_TEST);
@@ -362,7 +372,8 @@ void main(){
    unsigned sources=0,huds=0;DrawHud(logo.programId(),[&]{GLint f;gpu->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&f);if(f==GLint(fbo[0]))++huds;else if(f==GLint(fbo[1]))++sources;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,true,true);assert(sources==1&&huds==1);
    const float left=(-.96426177f*248.5f+248.5f)/640*128,right=(-.486842334f*248.5f+248.5f)/640*128;
    const float bottom=(1-(.82063216f*184.5f+184.5f)/358)*96,top=(1-(.679001629f*184.5f+184.5f)/358)*96;
-   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=read(x,y);bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
+   const auto framePixels=readFrame();
+   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=framePixels[y*128+x];bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
    GLboolean mask;gpu->glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);assert(!mask&&gpu->glIsEnabled(GL_DEPTH_TEST));
   }
   gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[0]);gpu->glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,0);gpu->glDeleteRenderbuffers(1,&depth);gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[1]);gpu->glDepthMask(GL_TRUE);gpu->glEnable(GL_SCISSOR_TEST);
@@ -389,7 +400,8 @@ void main(){
    unsigned sources=0,huds=0;DrawHud(logo.programId(),[&]{GLint f;gpu->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&f);if(f==GLint(fbo[0]))++huds;else if(f==GLint(fbo[1]))++sources;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,true,true);assert(sources==1&&huds==1);
    const float left=(-.291819662f*160.5f+160.5f)/320*128,right=(.335383505f*160.5f+160.5f)/320*128;
    const float bottom=(1-(-.133300781f*120.5f+120.5f)/240)*96,top=(1-(-.299926758f*120.5f+120.5f)/240)*96;
-   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=read(x,y);bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
+   const auto framePixels=readFrame();
+   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=framePixels[y*128+x];bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
    float stored=0;gpu->glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo[0]);gpu->glReadPixels(int((left+right)*.5f),int((bottom+top)*.5f),1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&stored);assert(std::abs(stored-(clearDepth>.5f?(-.35484314f*.5f+.5f):clearDepth))<.00001f);
    GLboolean mask;gpu->glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);assert(mask&&gpu->glIsEnabled(GL_DEPTH_TEST));
   }
@@ -417,7 +429,8 @@ void main(){
    unsigned sources=0,huds=0;DrawHud(logo.programId(),[&]{GLint f;gpu->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&f);if(f==GLint(fbo[0]))++huds;else if(f==GLint(fbo[1]))++sources;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,true,true);assert(sources==1&&huds==1);
    const float left=((-.599121094f/.999893188f)*160.0f+160.0f)/320*128,right=((1.39794922f/.999893188f)*160.0f+160.0f)/320*128;
    const float bottom=(1-((-.899780273f/.999893188f)*120.0f+120.0f)/240)*96,top=(1-((-.999755859f/.999893188f)*120.0f+120.0f)/240)*96;
-   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=read(x,y);bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
+   const auto framePixels=readFrame();
+   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=framePixels[y*128+x];bool inside=clearDepth>.5f&&x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert((seen>0)==(clearDepth>.5f));
    float stored=0;gpu->glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo[0]);gpu->glReadPixels(int((left+std::min(right,128.f))*.5f),int((bottom+top)*.5f),1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&stored);assert(std::abs(stored-(clearDepth>.5f?(-.291885376f/.999893188f*.5f+.5f):clearDepth))<.00001f);
    GLboolean mask;gpu->glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);assert(mask&&gpu->glIsEnabled(GL_DEPTH_TEST));
   }
@@ -446,7 +459,8 @@ void main(){
    unsigned sources=0,huds=0;DrawHud(logo.programId(),[&]{GLint f;gpu->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&f);if(f==GLint(fbo[0]))++huds;else if(f==GLint(fbo[1]))++sources;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,true,false);assert(sources==1&&huds==1);
    const float left=(.494140983f*152.f+152.f)/320*128,right=(.925658822f*152.f+152.f)/320*128;
    const float bottom=(1-(-.333126396f*115.f+115.f)/228)*96,top=(1-(-.902835488f*115.f+115.f)/228)*96;
-   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=read(x,y);bool inside=x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert(seen>0);
+   const auto framePixels=readFrame();
+   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=framePixels[y*128+x];bool inside=x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert(seen>0);
    GLboolean mask;gpu->glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);assert(!mask&&gpu->glIsEnabled(GL_DEPTH_TEST));
   }
   gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[0]);gpu->glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,0);gpu->glDeleteRenderbuffers(1,&depth);gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[1]);gpu->glDepthMask(GL_TRUE);gpu->glEnable(GL_SCISSOR_TEST);
@@ -474,7 +488,8 @@ void main(){
    unsigned sources=0,huds=0;DrawHud(logo.programId(),[&]{GLint f;gpu->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&f);if(f==GLint(fbo[0]))++huds;else if(f==GLint(fbo[1]))++sources;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,true,false);assert(sources==1&&huds==1);
    float xy[4][2]{};for(unsigned i=0;i<4;++i){xy[i][0]=(pv[i].x*152+152)/320*128;xy[i][1]=(1-(-pv[i].y*115+115)/228)*96;}
    const auto inside=[&](float x,float y,unsigned a,unsigned b,unsigned c){const auto cross=[&](unsigned i,unsigned j){return (xy[j][0]-xy[i][0])*(y-xy[i][1])-(xy[j][1]-xy[i][1])*(x-xy[i][0]);};const float u=cross(a,b),v=cross(b,c),w=cross(c,a);return (u>=0&&v>=0&&w>=0)||(u<=0&&v<=0&&w<=0);};
-   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=read(x,y);bool visible=inside(x+.5f,y+.5f,0,1,2)||inside(x+.5f,y+.5f,2,1,3);if(visible){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert(seen>0);
+   const auto framePixels=readFrame();
+   unsigned seen=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=framePixels[y*128+x];bool visible=inside(x+.5f,y+.5f,0,1,2)||inside(x+.5f,y+.5f,2,1,3);if(visible){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++seen;}else assert(px[3]==0);}assert(seen>0);
    GLboolean mask;gpu->glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);assert(!mask&&gpu->glIsEnabled(GL_DEPTH_TEST));
   }
   gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[0]);gpu->glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,0);gpu->glDeleteRenderbuffers(1,&depth);gpu->glBindFramebuffer(GL_FRAMEBUFFER,fbo[1]);gpu->glDepthMask(GL_TRUE);gpu->glEnable(GL_SCISSOR_TEST);
@@ -789,7 +804,8 @@ std::copy(projection,projection+16,&gSP.matrix.projection[0][0]);
   clear();unsigned sources=0,huds=0;DrawHud(text.programId(),[&]{GLint t;gpu->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&t);if(t==GLint(fbo[0]))++huds;else if(t==GLint(fbo[1]))++sources;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,true);assert(sources==1&&huds==1);
   const float left=(-230.31897f/256*160+160)/320*128,right=(-129.203278f/256*160+160)/320*128;
   const float bottom=(1-(-7.49789429f/256*-120+120)/240)*96,top=(1-(58.9120941f/256*-120+120)/240)*96;
-  unsigned visible=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=read(x,y);bool inside=x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++visible;}else assert(px[3]==0);}assert(visible>0);
+  const auto framePixels=readFrame();
+  unsigned visible=0;for(int y=0;y<96;++y)for(int x=0;x<128;++x){auto px=framePixels[y*128+x];bool inside=x+.5f>=left&&x+.5f<right&&y+.5f>=bottom&&y+.5f<top;if(inside){assert(std::abs(int(px[0])-191)<=2&&std::abs(int(px[3])-191)<=2);++visible;}else assert(px[3]==0);}assert(visible>0);
   // Same translated homogeneous UI camera, untextured shade-alpha plate.
   gSP.texture.on=0;gDP.otherMode._u64=0x82c3f00504340ULL;gDP.combine.mux=0x38fffffffffe793cULL;
   for(unsigned i=0;i<4;++i)pv[i].a=(i&1)?.627451003f:0;assert(rmgxr::overlay::CanvasAlphaUsesShade()&&rmgxr::overlay::HudTriangles(mesh));
@@ -839,7 +855,8 @@ std::copy(projection,projection+16,&gSP.matrix.projection[0][0]);
   assert(overlayProgram.addShaderFromSourceCode(QOpenGLShader::Vertex,vs.c_str()));assert(overlayProgram.addShaderFromSourceCode(QOpenGLShader::Fragment,fs.c_str()));assert(overlayProgram.link()&&overlayProgram.bind());overlayProgram.setUniformValue("uBlendAlphaMode",0);overlayProgram.setUniformValue("uCvgDest",0);overlayProgram.setUniformValue("solid",0);overlayProgram.setUniformValue("icon",0);
   auto render=[&](bool alpha){clear();DrawHud(overlayProgram.programId(),[&]{gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);},false,0,alpha);};
   render(false);assert(read(15,70)[3]==255);render(true);assert(read(15,70)[3]==0&&read(0,0)[3]==0);
-  unsigned white=0,black=0;for(int y=65;y<84;++y)for(int x=19;x<45;++x){auto px=read(x,y);if(px[3]==255){if(px[0]>200)++white;else if(px[0]<20)++black;}}
+  const auto framePixels=readFrame();
+  unsigned white=0,black=0;for(int y=65;y<84;++y)for(int x=19;x<45;++x){auto px=framePixels[y*128+x];if(px[3]==255){if(px[0]>200)++white;else if(px[0]<20)++black;}}
   assert(white>10&&black>10);gpu->glDeleteTextures(1,&staticTexture);gDP.tiles[0].textureMode=TEXTUREMODE_NORMAL;
   std::cout<<"Filtered overlay GPU PASS: coverage-alpha reproduces black border; natural HUD alpha removes it while sampled black/white static remains visible and outside stays transparent\n";
  }

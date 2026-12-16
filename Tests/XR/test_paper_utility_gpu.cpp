@@ -47,7 +47,7 @@ void ResetStereoPass(GLint p){rmgxr::uniform_locations::Local().SetInteger(unsig
 #define glClearColor gpu->glClearColor
 #define glClearDepth gpu->glClearDepthf
 #define glClear gpu->glClear
-#include "NativeHudDraw.inl"
+#include "fixtures/native_hud_draw.h"
 #undef glGetFloatv
 #undef glColorMask
 #undef glClearColor

@@ -28,6 +28,21 @@ inline bool CoverBounds(const camera::Matrix&m,std::array<float,4>&out){
  }
  return true;
 }
+// At wide yaw an eye corner can look behind the source plane even when
+// the entire source is in front of the eye. Only extend upright, non-folded
+// boundaries in clip space. Never divide by the horizon or flip a back face.
+inline bool CanExtendClipEdges(const camera::Matrix& m) {
+ for (float v : m) if (!std::isfinite(v)) return false;
+ if (m[15] - std::abs(m[3]) - std::abs(m[7]) <= 1e-5f) return false;
+ for (double x : {-1.,1.}) for (double y : {-1.,1.}) {
+  const double w=m[3]*x+m[7]*y+m[15];
+  const double u=m[0]*x+m[4]*y+m[12], v=m[1]*x+m[5]*y+m[13];
+  const double xx=m[0]*w-m[3]*u, xy=m[4]*w-m[7]*u;
+  const double yx=m[1]*w-m[3]*v, yy=m[5]*w-m[7]*v;
+  if (xx<=1e-7 || yy<=1e-7 || xx*yy-xy*yx<=1e-9) return false;
+ }
+ return true;
+}
 // Source raster NDC -> game-view ray -> runtime eye clip. Rays have w=0,
 // so head translation and IPD never add parallax to a distant backdrop.
 inline bool RotationOnly(const camera::Matrix&inverseLens,const camera::Matrix&eye,camera::Matrix&out){

@@ -14,6 +14,7 @@
 #include "RMGXRPresentedBitmap.h"
 #include "RMGXRMixedReality.h"
 #include "RMGXRSceneCameraLock.h"
+#include "RMGXRDisplayListCamera.h"
 #include "RMGXRPaperDialogue.h"
 #include "RMGXRFrameEnvironment.h"
 #include "RMGXRRasterPanorama.h"
@@ -277,9 +278,10 @@ inline screen_attachment::OpticalRun gOpticalRun;
 inline uint64_t SharedRomKey();
 inline bool gPaperTabletopCamera=false;
 inline void ApplySceneCameraPolicy(unsigned mode){
-    const bool tabletop=mode==3&&SharedRomKey()==paper_dialogue::UsRom;
+    const auto rom=SharedRomKey();
+    const bool tabletop=mode==3&&rom==paper_dialogue::UsRom;
     if(tabletop!=gPaperTabletopCamera){gSceneCameraLock.Reset();gPaperTabletopCamera=tabletop;}
-    gSceneCameraLock.Policy(mode==3?2:mode);
+    gSceneCameraLock.Policy(mode==3?2:mode,rom);
     gSceneCameraLock.SetBattleScene(tabletop&&paper_dialogue::BattleScene({RDRAM,RDRAMSize+1U}));
 }
 inline ::rmgxr::deferred_clear::Pending gPreparationClear;
@@ -705,6 +707,14 @@ inline bool PrepareNativeCamera(GLint program,bool geometry,std::array<camera::M
         }else if(::rmgxr::camera_lock::ProjectionView(&gSP.matrix.projection[0][0],cameraView)){
             gSceneCameraLock.Observe(cameraView.data());
         }else if(gSP.matrix.modelViewi==0&&!gSP.matrix.rmgxrForcedCombined&&!gSP.matrix.rmgxrDmaMatrix[0]){
+            if(gSceneCameraLock.WantsDisplayListView()){
+                const auto address=camera_lock::displayListCamera.TakeView(RDRAM,RDRAMSize+1u);
+                if(address){
+                    float view[4][4];
+                    RSP_LoadMatrix(view,address);
+                    gSceneCameraLock.ObserveDisplayListView(&view[0][0]);
+                }
+            }
             gSceneCameraLock.Observe(&gSP.matrix.modelView[0][0][0]);
         }
     }
@@ -992,7 +1002,10 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     }
     if(Enabled()&&DirectEnabled()&&gMixedRealityMode==1)gMrRasterMenu.Observe(gDP.colorImage.address,mainMrTarget,copyPass,primitiveRect,authoredFullRect);
     const bool mrReady=gMixedRealityMode!=0&&Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&EnsureTargets();
-    const auto mrSourceOnly=[&]{if(mrReady&&ClearTargetsIfNeeded())gFrameHasDraws=true;if(route!=1){GLint program=0;glGetIntegerv(GL_CURRENT_PROGRAM,&program);ResetStereoPass(program);observedDraw();}};
+    const auto mrSourceOnly=[&]{
+        if(gMixedRealityMode==1&&overlay::SharedCandidate())
+            overlay::gSharedPhase.ObserveHiddenBackdrop(gMixedRealityMode,two_d::Resolve({route,copyPass,stereoGeometry,rasterGeometry,rasterBackdrop,hudDraw,veilDraw}));
+        if(mrReady&&ClearTargetsIfNeeded())gFrameHasDraws=true;if(route!=1){GLint program=0;glGetIntegerv(GL_CURRENT_PROGRAM,&program);ResetStereoPass(program);observedDraw();}};
     if(Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&mixed_reality::Skip(gMixedRealityMode,gMixedRealityHideBackdrop&&!manual_draw::current.active,false,gEnvironmentDraw||gEnvironmentRasterCanvasDraw||gProjectiveSkyDraw||::rmgxr::mixed_raster::opaqueCapture,false)){mrSourceOnly();return;}
 
     if(!copyPass&&!manual_draw::current.active&&Enabled()&&DirectEnabled()&&overlay::ReflectedSceneViewport()){
