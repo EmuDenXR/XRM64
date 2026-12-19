@@ -281,7 +281,9 @@ inline void ApplySceneCameraPolicy(unsigned mode){
     const auto rom=SharedRomKey();
     const bool tabletop=mode==3&&rom==paper_dialogue::UsRom;
     if(tabletop!=gPaperTabletopCamera){gSceneCameraLock.Reset();gPaperTabletopCamera=tabletop;}
-    gSceneCameraLock.Policy(mode==3?2:mode,rom);
+    const bool dialogue=(mode==1||mode==camera_lock::FollowYaw)&&camera_lock::MarioDialogue(rom,RDRAM,RDRAMSize+1u);
+    const auto focus=mode==camera_lock::FollowYaw?camera_lock::ReadMarioFocus(rom,RDRAM,RDRAMSize+1u):camera_lock::MarioFocus{};
+    gSceneCameraLock.Policy(mode==3?2:mode,rom,dialogue,focus);
     gSceneCameraLock.SetBattleScene(tabletop&&paper_dialogue::BattleScene({RDRAM,RDRAMSize+1U}));
 }
 inline ::rmgxr::deferred_clear::Pending gPreparationClear;

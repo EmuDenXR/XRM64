@@ -20,6 +20,7 @@ inline void ApplyPortableRendererDefaults(const QString& executableDirectory)
         "RMG_XR_EXPERIMENTAL_FLAT_REPEAT", "RMG_XR_EXPERIMENTAL_DEPTH_VOLUMES",
         "RMG_XR_SOURCE_FRAME_COMPLETE", "RMG_XR_EXPERIMENTAL_SOURCE_EPOCH",
         "RMG_XR_PAPER_WORLD_CULL",
+        "RMG_XR_ASYNC_CLOCK",
     };
     constexpr const char* disabled[] = {
         "RMG_XR_LEGACY_2D", "RMG_XR_GENERIC_FALLBACK", "RMG_XR_LOCK_WINDOW",

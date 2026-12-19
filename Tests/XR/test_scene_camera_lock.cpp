@@ -5,15 +5,26 @@
 #include "../../Source/RMG/XR/DialogueHudPlacement.hpp"
 #include "RMGXRForcedProjection.h"
 #include "../../Source/RMG/XR/NativeCameraProjection.hpp"
+#include "../../Source/RMG/XR/FixedWorldInput.hpp"
 #include <cassert>
 #include <iostream>
+#include <limits>
 #include <vector>
 using namespace rmgxr;
 void equal(const camera::Matrix&a,const camera::Matrix&b){for(unsigned j=0;j<16;++j)assert(std::abs(a[j]-b[j])<.001f);}
+static constexpr std::uint64_t MarioUs=0x635a2bff8b022326ULL,MarioEu=0xa03cf036bcc1c5d2ULL;
+// A rotation lock keeps the current world-space camera center. Its view
+// translation will generally differ from both of the input translations.
+static camera::Matrix ExpectedLockedView(unsigned mode,const camera::Matrix& initial,const camera::Matrix& current){
+ if(mode==2)return initial;
+ auto pose=camera_lock::InverseRigid(initial);
+ const auto moving=camera_lock::InverseRigid(current);
+ for(unsigned i=12;i<15;++i)pose[i]=moving[i];
+ return camera_lock::InverseRigid(pose);
+}
 // Whomp's Fortress: the camera root accounts for about 40% of samples,
 // but almost all of the remaining rigid draws use translated level origins.
 static void TestMarioTranslatedLevel(){
- constexpr std::uint64_t us=0x635a2bff8b022326ULL,eu=0xa03cf036bcc1c5d2ULL;
  const auto start=projection::PoseMatrix(XrPosef{projection::WorldRotation(9.4f,8.f,0),{-5,2,-7}});
  const auto moved=projection::PoseMatrix(XrPosef{projection::WorldRotation(-3.95f,8.f,0),{-3,3,-8}});
  auto level=[](camera_lock::Tracker& tracker,const camera::Matrix& root,unsigned rival=15,unsigned rotated=2){
@@ -25,24 +36,29 @@ static void TestMarioTranslatedLevel(){
    tracker.Observe(camera::Multiply(root,part).data());
   }
  };
- for(auto rom:{us,eu}){
+ for(auto rom:{MarioUs,MarioEu})for(unsigned mode:{1u,2u}){
   camera_lock::Tracker lock;
-  lock.Policy(2,rom);
+  lock.Policy(mode,rom);
   level(lock,start);
   assert(!lock.Active());
   lock.EndFrame();
   lock.EndFrame(); // a blank presentation between world frames
-  lock.Policy(2,rom);
+  lock.Policy(mode,rom);
   level(lock,moved);
   assert(lock.Active());
-  equal(camera::Multiply(lock.Correction(),moved),start);
+  const auto expected=ExpectedLockedView(mode,start,moved);
+  equal(camera::Multiply(lock.Correction(),moved),expected);
   auto part=camera_lock::Identity();part[12]=7;part[14]=-3;
-  equal(camera::Multiply(lock.Correction(),camera::Multiply(moved,part)),camera::Multiply(start,part));
+  equal(camera::Multiply(lock.Correction(),camera::Multiply(moved,part)),camera::Multiply(expected,part));
   lock.EndFrame();
   camera::Matrix current{},ref{};
   assert(lock.InputFrame(current.data(),ref.data()));
   equal(current,moved);equal(ref,start);
-  lock.Policy(2);
+  camera::Matrix fixed{};
+  assert(lock.FixedPositionView(fixed)==(mode==2));
+  if(mode==2)equal(fixed,start);
+  lock.Policy(mode);
+  assert(!lock.WantsDisplayListView());
   assert(!lock.InputFrame(current.data(),ref.data()));
   lock.Observe(start.data());assert(!lock.Active());
  }
@@ -52,16 +68,16 @@ static void TestMarioTranslatedLevel(){
   level(lock,start,rival,rotated);lock.EndFrame();
   lock.Observe(moved.data());assert(!lock.Active());
  };
- rejected(2,0,15,2);  // no change to the general lock
- rejected(1,us,15,2); // rotation-only
- rejected(0,us,15,2);
- rejected(2,us,15,15); // too many competing rotations
- rejected(2,us,20,0);  // ambiguous translation even with identical axes
- rejected(2,us,1,0);   // the untracked tail could hide a competing pose
+ rejected(0,MarioUs,15,2);
+ for(unsigned mode:{1u,2u}){
+  rejected(mode,0,15,2);         // no change to the general lock
+  rejected(mode,MarioUs,15,15); // too many competing rotations
+  rejected(mode,MarioUs,20,0);  // ambiguous translation even with identical axes
+  rejected(mode,MarioUs,1,0);   // the untracked tail could hide a competing pose
+ }
 }
 static void TestDisplayListCamera(){
  using namespace camera_lock;
- constexpr std::uint64_t mario=0x635a2bff8b022326ULL;
  constexpr unsigned roll=0x7000, pc=0x100, load=0x01020040, child=0x06000000;
  std::vector<std::uint8_t> ram(0x8000);
  auto word=[&](unsigned off,std::uint32_t v){std::memcpy(ram.data()+off,&v,4);};
@@ -91,39 +107,164 @@ static void TestDisplayListCamera(){
  list.Projection(0x01010040,pc,roll,lens.data(),screen.data());
  list.Projection(0x01030040,pc,roll,lens.data(),screen.data());
  assert(!list.TakeView(ram.data(),unsigned(ram.size())));
- Tracker lock;
- lock.Policy(2,mario);
  auto ref=Identity();
  ref[12]=-80;
  auto current=projection::PoseMatrix(XrPosef{projection::WorldRotation(37,-9,0),{1,3,-5}});
- for(const auto& view:{ref,current}){
+ for(auto rom:{MarioUs,MarioEu})for(unsigned mode:{1u,2u}){
+  Tracker lock;
+  lock.Policy(mode,rom);
+  for(const auto& view:{ref,current}){
+   assert(lock.WantsDisplayListView());
+   lock.ObserveDisplayListView(view.data());
+   assert(!lock.WantsDisplayListView());
+   auto local=Identity();
+   for(unsigned i=0;i<520;++i){
+    local[12]=float(i+1);
+    lock.Observe(camera::Multiply(view,local).data());
+   }
+   lock.Observe(view.data());
+   if(view==current){
+    assert(lock.Active());
+    const auto expected=ExpectedLockedView(mode,ref,current);
+    equal(camera::Multiply(lock.Correction(),camera::Multiply(view,local)),camera::Multiply(expected,local));
+   }
+   lock.EndFrame();
+  }
+  camera::Matrix actual{},reference{};
+  assert(lock.InputFrame(actual.data(),reference.data()));
+  equal(actual,current);equal(reference,ref);
+  camera::Matrix fixed{};
+  assert(lock.FixedPositionView(fixed)==(mode==2));
+  if(mode==2)equal(fixed,ref);
+
+  // A live switch must acquire a fresh reference without changing ROM.
+  const unsigned other=mode==1?2:1;
+  lock.Policy(other,rom);
+  assert(!lock.InputFrame(actual.data(),reference.data())&&!lock.FixedPositionView(fixed));
   assert(lock.WantsDisplayListView());
-  lock.ObserveDisplayListView(view.data());
-  assert(!lock.WantsDisplayListView());
-  auto local=Identity();
-  for(unsigned i=0;i<520;++i){
-   local[12]=float(i+1);
-   lock.Observe(camera::Multiply(view,local).data());
-  }
-  lock.Observe(view.data());
-  if(view==current){
-   assert(lock.Active());
-   equal(camera::Multiply(lock.Correction(),camera::Multiply(view,local)),camera::Multiply(ref,local));
-  }
+  lock.ObserveDisplayListView(current.data());
+  assert(!lock.Active());
   lock.EndFrame();
+  lock.ObserveDisplayListView(ref.data());
+  assert(lock.Active());
+  equal(camera::Multiply(lock.Correction(),ref),ExpectedLockedView(other,current,ref));
+  lock.EndFrame();
+  assert(lock.InputFrame(actual.data(),reference.data()));
+  equal(reference,current);
+
+  lock.Reset();lock.Policy(mode,rom);
+  auto bad=ref;bad[0]=0;
+  lock.ObserveDisplayListView(bad.data());
+  assert(lock.WantsDisplayListView());
+  lock.Observe(ref.data());lock.EndFrame();lock.Observe(current.data());assert(!lock.Active());
+  lock.Policy(0,rom);assert(!lock.WantsDisplayListView());
+  lock.Policy(mode);assert(!lock.WantsDisplayListView());
  }
- camera::Matrix actual{},reference{};
- assert(lock.InputFrame(actual.data(),reference.data()));
- equal(actual,current);equal(reference,ref);
- lock.Reset();lock.Policy(2,mario);
- auto bad=ref;bad[0]=0;
- lock.ObserveDisplayListView(bad.data());
- assert(lock.WantsDisplayListView());
- lock.Observe(ref.data());lock.EndFrame();lock.Observe(current.data());assert(!lock.Active());
- lock.Policy(1,mario);assert(!lock.WantsDisplayListView());
- lock.Policy(2);assert(!lock.WantsDisplayListView());
+}
+static void TestMarioOpeningDialogue(){
+ using namespace camera_lock;
+ std::vector<std::uint8_t> ram(0x33b180);
+ auto put=[&](unsigned where,std::uint32_t value){std::memcpy(ram.data()+where,&value,sizeof value);};
+ put(0x32d93c,0x8033b170);
+ put(0x32d5e4,0x8033af90);
+ put(0x33b17c,0x20001306);
+ assert(MarioDialogue(MarioUs,ram.data(),ram.size()));
+ assert(!MarioDialogue(MarioEu,ram.data(),ram.size()));
+ assert(!MarioDialogue(MarioUs,nullptr,ram.size()));
+ assert(!MarioDialogue(MarioUs,ram.data(),ram.size()-1));
+ put(0x32d93c,0);assert(!MarioDialogue(MarioUs,ram.data(),ram.size()));
+ put(0x32d93c,0x8033b170);put(0x33b17c,0x0c400201);
+ assert(!MarioDialogue(MarioUs,ram.data(),ram.size()));
+
+ auto intro=projection::PoseMatrix(XrPosef{projection::WorldRotation(18,52,0),{-287,141,287}});
+ auto play=projection::PoseMatrix(XrPosef{projection::WorldRotation(62,-3,0),{200,-80,300}});
+ for(unsigned mode:{1u,2u}){
+  Tracker lock;
+  auto frame=[&](bool dialogue,const Matrix& view){
+   lock.Policy(mode,MarioUs,dialogue);
+   lock.ObserveDisplayListView(view.data());
+   lock.EndFrame();
+  };
+  frame(false,intro); // the first view can precede the dialogue by a frame
+  frame(true,intro);frame(true,intro);
+  frame(false,play);frame(false,play);
+  Matrix current{},ref{};
+  assert(lock.InputFrame(current.data(),ref.data()));
+  equal(ref,mode==1 ? play : intro);
+  frame(true,intro);frame(false,intro); // later conversations keep our gameplay angle
+  assert(lock.InputFrame(current.data(),ref.data()));
+  equal(ref,mode==1 ? play : intro);
+ }
+}
+static void TestFollowYaw(){
+ using namespace camera_lock;
+ auto view=[](float yaw,float pitch,float roll,XrVector3f eye){
+  using namespace projection;
+  const auto q=QuaternionProduct(WorldRotation(0,0,roll),
+      QuaternionProduct(WorldRotation(0,pitch,0),WorldRotation(yaw,0,0)));
+  return Multiply(PoseMatrix({q,{}}),PoseMatrix({{0,0,0,1},{-eye.x,-eye.y,-eye.z}}));
+ };
+ const auto start=view(40,12,-23,{4,1,2});
+ const XrVector3f eye{-7,2,-8};
+ Tracker lock;
+ lock.Policy(FollowYaw,MarioUs);
+ lock.ObserveDisplayListView(start.data());
+ lock.EndFrame();
+ for(float yaw:{179.99f,-179.99f,-91.f,50.f,0.f}){
+  for(float pitch:{-90.f,-87.2f,0.f,34.f,89.8f,90.f})for(float roll:{0.f,31.f}){
+   if(std::abs(pitch)>89&&roll)continue; // roll and heading coincide at the pole
+   const auto live=view(yaw,pitch,roll,eye),expected=view(yaw,12,0,eye);
+   lock.Policy(FollowYaw,MarioUs);
+   lock.ObserveDisplayListView(live.data());
+   equal(camera::Multiply(lock.Correction(),live),expected);
+   lock.EndFrame();
+   camera::Matrix c,r;
+   assert(lock.InputFrame(c.data(),r.data())&&!lock.FixedPositionView(r));
+   equal(c,live);equal(r,expected);
+   if(!roll){
+    std::array<XrView,2> eyes{};
+    for(auto& e:eyes)e.pose.orientation.w=1;
+    std::array<float,4> basis{};
+    assert(XR::MarioTabletopInput(eyes,{{0,0,0,1},{}},c,r,basis));
+    assert(std::abs(basis[0]-1)<.001f&&std::abs(basis[1])<.001f);
+   }
+  }
+ }
+ // Test the US camera focus path separately from the eye-pivot fallback.
+ std::vector<std::uint8_t> ram(0x33c730);
+ auto put=[&](unsigned at,auto value){std::memcpy(ram.data()+at,&value,sizeof value);};
+ put(0x32d93c,0x8033b170U);put(0x32d5e4,0x8033af90U);put(0x33b17c,0x0c400201U);
+ const auto live=view(90,70,0,eye);
+ for(unsigned i=0;i<3;++i){
+  const float pos=std::array<float,3>{eye.x,eye.y,eye.z}[i];
+  put(0x33c724+4*i,pos);
+  put(0x33c718+4*i,pos-500.f*live[4*i+2]);
+ }
+ auto focus=ReadMarioFocus(MarioUs,ram.data(),ram.size());
+ assert(std::abs(focus.Distance(live)-500.f)<.001f);
+ assert(focus.Distance(start)==0);
+ assert(!ReadMarioFocus(MarioEu,ram.data(),ram.size()).available);
+ assert(!ReadMarioFocus(MarioUs,ram.data(),ram.size()-1).available);
+ put(0x33c718,std::numeric_limits<float>::quiet_NaN());
+ assert(!ReadMarioFocus(MarioUs,ram.data(),ram.size()).available);
+ lock.Policy(FollowYaw,MarioUs,false,focus);
+ lock.ObserveDisplayListView(live.data());
+ const auto shown=camera::Multiply(lock.Correction(),live);
+ auto expected=view(90,12,0,eye);
+ for(unsigned i=0;i<3;++i){
+  expected[12+i]=i==2?-500.f:0.f;
+  for(unsigned j=0;j<3;++j)expected[12+i]-=expected[4*j+i]*focus.target[j];
+ }
+ equal(shown,expected);
+ lock.EndFrame();
+ camera::Matrix c,r;
+ assert(lock.InputFrame(c.data(),r.data()));equal(r,shown);
+ lock.Policy(1,MarioUs);
+ assert(!lock.InputFrame(c.data(),r.data()));
 }
 int main(){
+ TestFollowYaw();
+ TestMarioOpeningDialogue();
  TestDisplayListCamera();
  TestMarioTranslatedLevel();
  camera_lock::Tracker tracker;XrPosef ref{projection::WorldRotation(25,-15,10),{2,3,-5}};

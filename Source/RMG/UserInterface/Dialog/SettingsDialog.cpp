@@ -44,6 +44,7 @@
 #include <RMG-Core/XRInput.hpp>
 #include <RMG-Core/VRSettings.hpp>
 #include <RMG-Core/PaperMarioTabletop.hpp>
+#include "3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRCameraModes.h"
 #include <RMG-Core/Error.hpp>
 #include <RMG-Core/Rom.hpp>
 
@@ -1825,7 +1826,7 @@ void SettingsDialog::previewXrWorld(){
  VRNumericControls::Value(xrWorldYawValue,xrWorldYawSlider->value());VRNumericControls::Value(xrWorldPitchValue,xrWorldPitchSlider->value());VRNumericControls::Value(xrWorldRollValue,xrWorldRollSlider->value());
 #ifdef RMG_XR
  if(this->canPreviewVR()&&(xrGameProfileMode||XR::GetLiveGameCameraLock()!=rmgxr::paper_tabletop::Mode))
-     XR::SetLiveGameCameraLock(xrGameCameraLockComboBox->currentIndex());
+     XR::SetLiveGameCameraLock(xrGameCameraLockComboBox->currentData().toInt());
  if(this->canPreviewVR())XR::SetLiveWorldRotation(xrWorldYawSlider->value(),xrWorldPitchSlider->value(),xrWorldRollSlider->value());
  if(this->canPreviewVR())XR::SetLiveWorld(this->xrWorldSizeSlider->value()/200.f,this->xrWorldXSlider->value()/100.f,this->xrWorldYSlider->value()/100.f,this->xrWorldDepthSlider->value()/100.f);
 #endif
@@ -1960,7 +1961,10 @@ void SettingsDialog::loadVRSettings(void)
     this->xrWorldSizeSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldScale)*200.f));
     this->xrWorldXSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldOffsetX)*100.f));
     this->xrWorldYSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldOffsetY)*100.f));
-    xrGameCameraLockComboBox->setCurrentIndex(std::clamp(xrInt(SettingsID::GUI_XR_GameCameraLock),0,xrGameCameraLockComboBox->count()-1));
+    const int cameraMode = xrInt(SettingsID::GUI_XR_GameCameraLock);
+    const int cameraIndex = xrGameCameraLockComboBox->findData(cameraMode);
+    xrGameCameraLockComboBox->setCurrentIndex(cameraIndex >= 0 ? cameraIndex :
+        std::clamp(cameraMode, 0, rmgxr::paper_tabletop::FixedCamera));
     xrWorldYawSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldYaw)));
     xrWorldPitchSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldPitch)));
     xrWorldRollSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldRoll)));
@@ -2055,9 +2059,14 @@ void SettingsDialog::setupVRNumericControls(){
     });
     xrWorldSizeSlider->setRange(2,6400); // Enforce1%..3200% on every dialog entry, before editor binding.
     xrWorldSizeSlider->setToolTip(tr("World size: 1% to 3200%. Both World and All allow the full world range; HUD/background stop at their own limits."));
+    // Paper Mario reserves ID 3, so the visible row can differ from the saved mode.
+    for (int row = 0; row < xrGameCameraLockComboBox->count(); ++row)
+        xrGameCameraLockComboBox->setItemData(row, row);
+    xrGameCameraLockComboBox->addItem(tr("Follow game camera (yaw only)"), rmgxr::camera_lock::FollowYaw);
     connect(xrGameCameraLockComboBox,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{previewXrWorld();});
-    connect(xrGameCameraLockComboBox, qOverload<int>(&QComboBox::activated), this, [this](int mode)
+    connect(xrGameCameraLockComboBox, qOverload<int>(&QComboBox::activated), this, [this](int row)
     {
+        const int mode = xrGameCameraLockComboBox->itemData(row).toInt();
         if (mode != 0 || !stereoWindowGroup)
             return;
 
@@ -2071,7 +2080,10 @@ void SettingsDialog::setupVRNumericControls(){
         else
             previewStereoWindow();
     });
-    xrGameCameraLockComboBox->setToolTip(tr("Experimental root-camera compensation. Requires a dominant unit rigid camera matrix. Original game simulation and culling continue; some games or scene transitions may not support it. Turn off/on to capture a new reference."));
+    xrGameCameraLockComboBox->setToolTip(tr(
+        "Yaw only follows the camera's position and horizontal turns, holds the starting pitch and removes roll.\n"
+        "Camera locks are experimental. Some games and transitions may not support them. "
+        "Switch to normal and back to capture a new reference."));
     VRNumericControls::Bind(this,xrWorldRollSlider,xrWorldRollValue,1,0,tr(" deg"));VRNumericControls::ResetButton(this,xrWorldRollSlider,0);
     connect(xrWorldRollSlider,&QSlider::valueChanged,this,[this]{previewXrWorld();});
     VRNumericControls::Bind(this,xrWorldPitchSlider,xrWorldPitchValue,1,0,tr(" deg"));VRNumericControls::ResetButton(this,xrWorldPitchSlider,0);
@@ -2197,7 +2209,9 @@ void SettingsDialog::syncQuestSizing(bool initial){
     if(initial)initialGameCameraLock=liveCamera;
     if(importLive){
         const QSignalBlocker lock(xrGameCameraLockComboBox);
-        xrGameCameraLockComboBox->setCurrentIndex(std::clamp(liveCamera,0,xrGameCameraLockComboBox->count()-1));
+        const int cameraIndex = xrGameCameraLockComboBox->findData(liveCamera);
+        xrGameCameraLockComboBox->setCurrentIndex(cameraIndex >= 0 ? cameraIndex :
+            std::clamp(liveCamera, 0, rmgxr::paper_tabletop::FixedCamera));
     }
     if(!XR::GetQuestSizing(sizing)||sizing.revision==questSizingSeen)return;
     if(initial){
@@ -2351,7 +2365,7 @@ bool SettingsDialog::writeVRValues(bool toGame,bool saveMode){
     set(SettingsID::GUI_XR_WorldScale,this->xrWorldSizeSlider->value()/200.f);
     set(SettingsID::GUI_XR_WorldOffsetX,this->xrWorldXSlider->value()/100.f);
     set(SettingsID::GUI_XR_WorldOffsetY,this->xrWorldYSlider->value()/100.f);
-    set(SettingsID::GUI_XR_GameCameraLock,xrGameCameraLockComboBox->currentIndex());
+    set(SettingsID::GUI_XR_GameCameraLock,xrGameCameraLockComboBox->currentData().toInt());
     set(SettingsID::GUI_XR_WorldYaw,float(xrWorldYawSlider->value()));
     set(SettingsID::GUI_XR_WorldPitch,float(xrWorldPitchSlider->value()));
     set(SettingsID::GUI_XR_WorldRoll,float(xrWorldRollSlider->value()));
@@ -2428,7 +2442,7 @@ bool SettingsDialog::saveCurrentVRToGame(){
         initialStereoWindow=stereoWindowGroup->isChecked();initialStereoWindowDepth=stereoWindowDepth->value()/100.f;
         initialSbsSize=sbsSize->value()/100.f;initialSbsDepth=sbsDepth->value()/100.f;initialSbsConvergence=sbsConvergence->value()/100.f;
         initialWorldScale=xrWorldSizeSlider->value()/200.f;
-        initialGameCameraLock=xrGameCameraLockComboBox->currentIndex();
+        initialGameCameraLock=xrGameCameraLockComboBox->currentData().toInt();
         initialWorldYaw=xrWorldYawSlider->value();initialWorldPitch=xrWorldPitchSlider->value();initialWorldRoll=xrWorldRollSlider->value();
         initialWorldX=xrWorldXSlider->value()/100.f;initialWorldY=xrWorldYSlider->value()/100.f;initialWorldDepth=xrWorldDepthSlider->value()/100.f;
         initialXrHudPlacement=xrHudPlacementComboBox->currentIndex();initialXrHudWidth=xrHudSizeSlider->value()/100.f;
@@ -2472,9 +2486,10 @@ bool SettingsDialog::canPreviewVR(){
 void SettingsDialog::ShowGameVRTab(void){
     if(!showGameSettings){ShowVRTab();return;}
     xrGameProfileMode=true;
-    if(rmgxr::paper_tabletop::Supported(currentGameHeader.CRC1,currentGameHeader.CRC2)&&
-       xrGameCameraLockComboBox->count()==rmgxr::paper_tabletop::Mode)
-        xrGameCameraLockComboBox->addItem(tr("Paper Mario Tabletop"));
+    if (rmgxr::paper_tabletop::Supported(currentGameHeader.CRC1, currentGameHeader.CRC2) &&
+        xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode) < 0)
+        xrGameCameraLockComboBox->insertItem(rmgxr::paper_tabletop::Mode,
+            tr("Paper Mario Tabletop"), rmgxr::paper_tabletop::Mode);
     if(auto*bindings=static_cast<QuestBindingsWidget*>(findChild<QGroupBox*>("xrQuestBindings")))bindings->SetGameScope(gameSection);
     xrProfileLabel->setText(tr("VR profile: %1").arg(QString::fromStdString(currentGameSettings.GoodName)));
     const bool ready=xrLiveTuningReady;xrLiveTuningReady=false;

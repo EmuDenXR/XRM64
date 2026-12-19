@@ -36,6 +36,23 @@ class TestMotion(unittest.TestCase):
         result = evaluate(9, rows, path(False))
         self.assertEqual((result['status'], result['longest_gap']), ('Intermittent', 10))
 
+    def test_yaw_tracks_heading_and_position_but_rejects_tilt(self):
+        rows = path()
+        for row in rows:
+            row[29:45] = row[13:29]  # Already level, changing heading and position
+        self.assertEqual(evaluate(9, rows, path(False), 'yaw')['status'], 'Stable')
+        self.assertEqual(evaluate(9, rows, path(False))['status'], 'Reference changed')
+        self.assertEqual(evaluate(9, path(), path(False), 'yaw')['status'], 'Yaw follow mismatch')
+        for a, b in [(0, 2), (1, 2), (0, 1)]:
+            r = rows[130]
+            saved = r[29:45]
+            for i in range(29, 45, 4):
+                r[i+a], r[i+b] = r[i+b], -r[i+a]
+            self.assertEqual(evaluate(9, rows, path(False), 'yaw')['status'], 'Yaw follow mismatch')
+            r[29:45] = saved
+        rows[152][41] += 10
+        self.assertEqual(evaluate(9, rows, path(False), 'yaw')['status'], 'Yaw follow mismatch')
+
     def test_offline_view(self):
         result = dict(name="Whomp's Fortress", stage=24, status="Intermittent",
                       frames=4, locked=3, paired=4, identical_both_eyes=1)
@@ -45,6 +62,10 @@ class TestMotion(unittest.TestCase):
         self.assertIn('VI 3–5', page)
         self.assertIn('VI 7–7', page)
         self.assertNotIn('https://', page)
+        self.assertIn('تثبيت المكان والدوران', page)  # Also supports older runs without a mode.
+        rotation = render(dict(started='test', lock='rotation'), [result], {})
+        self.assertIn('تثبيت الدوران فقط', rotation)
+        self.assertNotIn('تثبيت المكان والدوران', rotation)
 
     def test_no_lock(self):
         self.assertEqual(evaluate(9, path(False), path(False))['status'], 'No lock signal')

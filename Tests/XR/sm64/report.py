@@ -58,7 +58,36 @@ def gameplay(stage, rows):
     return frames
 
 
-def evaluate(stage, rows, control):
+def yaw_metrics(locked):
+    """Check the actual steering view against the live camera and Lakitu's focus."""
+    def heading(m):
+        return [m[2], m[10]] if math.hypot(m[2], m[10]) >= .01 else [-m[8], m[0]]
+
+    def pitch(m):
+        return math.degrees(math.atan2(m[6], math.hypot(m[2], m[10])))
+
+    def transform(m, p):
+        return [sum(m[4*j+i]*p[j] for j in range(3)) + m[12+i] for i in range(3)]
+
+    def framed(m, row):
+        # Approximate torso, both eyes of eye_bridge.hpp. This checks the
+        # view volume, not occlusion, draw distance or headset visibility.
+        x, y, z = transform(m, (row[7], row[8]+80, row[9]))
+        return z < 0 and abs(y) < -z*math.tan(.72) and abs(x)+3.2 < -z*math.tan(.85)
+
+    poses = [(r[13:29], r[29:45]) for r in locked]
+    tilts = [pitch(view) for live, view in poses]
+    return dict(yaw_travel_deg=max(angle(heading(live), heading(poses[0][0])) for live, view in poses),
+                max_yaw_error_deg=max(angle(heading(live), heading(view)) for live, view in poses),
+                pitch_span_deg=max(tilts) - min(tilts),
+                max_roll_deg=max(abs(math.degrees(math.atan2(view[4], view[5]))) for live, view in poses),
+                max_focus_error=max(math.dist(transform(live, r[45:48]), transform(view, r[45:48]))
+                                    for r, (live, view) in zip(locked, poses)),
+                lost_framing=sum(framed(live, r) and not framed(view, r)
+                                 for r, (live, view) in zip(locked, poses)))
+
+
+def evaluate(stage, rows, control, lock='full'):
     frames = gameplay(stage, rows)
     normal = gameplay(stage, control)
     if any(r[12] for r in normal):
@@ -75,6 +104,7 @@ def evaluate(stage, rows, control):
     same = sum(r[54] == n[54] and r[56] == n[56] for r, n in usable)
     both_changed = sum(r[54] != n[54] and r[56] != n[56] for r, n in usable)
     locked = [r for r in frames if r[12] == 1]
+    yaw = yaw_metrics(locked) if lock == 'yaw' and locked else {}
     missing = [list(group) for ready, group in itertools.groupby(frames, key=lambda r: r[12]) if not ready]
     refs = {tuple(r[29:45]) for r in locked}
     travel = max(math.dist(r[7:10], frames[0][7:10]) for r in frames)
@@ -98,13 +128,16 @@ def evaluate(stage, rows, control):
         status = 'No lock signal'
     elif not locked:
         status = 'Image mismatch without lock'
-    elif len(refs) != 1:
+    elif not yaw and len(refs) != 1:
         status = 'Reference changed'
     elif pos_error > 2 or dir_error > .1:
         status = 'Camera mismatch'
     elif missing:
         status = 'Intermittent'
-    elif movement < 10 or turn < 1:
+    elif yaw and (yaw['max_yaw_error_deg'] > .1 or yaw['pitch_span_deg'] > .1
+                  or yaw['max_roll_deg'] > .1 or yaw['max_focus_error'] > 2 or yaw['lost_framing']):
+        status = 'Yaw follow mismatch'
+    elif movement < 10 or turn < 1 or (yaw and yaw['yaw_travel_deg'] < 1):
         status = 'Partial motion'
     elif both_changed < .9*len(usable):
         status = 'Weak image difference'
@@ -113,6 +146,7 @@ def evaluate(stage, rows, control):
     def value(n):
         return round(n, 3) if n is not None else ''
     return dict(status=status, frames=len(frames), locked=len(locked), paired=len(usable),
+                **{k: value(v) for k, v in yaw.items()},
                 identical_both_eyes=same, changed_both_eyes=both_changed,
                 longest_gap=max(map(len, missing), default=0), references=len(refs),
                 mario_travel=value(travel), camera_travel=value(movement), camera_turn_deg=value(turn),
@@ -128,7 +162,7 @@ def summarize(out):
         result = dict(stage=stage, name=STAGES[stage])
         try:
             rows = load(out/'locked'/f'{stage:02d}')
-            result.update(evaluate(stage, rows, load(out/'normal'/f'{stage:02d}')))
+            result.update(evaluate(stage, rows, load(out/'normal'/f'{stage:02d}'), meta.get('lock', 'full')))
             timelines[stage] = [(int(r[0]), int(r[12])) for r in gameplay(stage, rows)]
         except (OSError, ValueError, IndexError) as error:
             result.update(status='Inconclusive', reason=str(error))

@@ -30,12 +30,18 @@ bool directCadenceEnabled=false,directCadenceForced=false;
 bool ObserveCadence()const{return directCadenceEnabled&&directCadence.Active();}
 bool directIdleEnabled=false;
 double directLastSubmitMs=0;
+#ifdef RMG_XR_ASYNC_PRESENTER
+double directClockWaitMs=0;
+#endif
 ::rmgxr::frame_wait::Mode DirectWaitMode()const{
     return ::rmgxr::frame_wait::ParseMode(std::getenv("RMG_XR_PIPELINED_WAIT"));
 }
 bool PipelinedWaitRequested()const{return DirectWaitMode()!=::rmgxr::frame_wait::Mode::Synchronous;}
 // Retire a prefetched wait on the GL owner before ending/destroying its session.
 bool StopDirectWait(){
+#ifdef RMG_XR_ASYNC_PRESENTER
+ xrPresenter.Stop();
+#endif
  directWaitStopping=true;directWaitPipeline.Stop();
  XrFrameState pending{XR_TYPE_FRAME_STATE};XrResult result=XR_SUCCESS;double ms=0;
  if(!directWaitPipeline.Take(pending,result,ms,false))return true;
@@ -85,6 +91,12 @@ bool InstallDirectBridge() {
     directCadenceEnabled=NativeCameraRequested()&&!standaloneSbs;
     const char* cacheEye=std::getenv("RMG_XR_CACHE_EYE_FBOS");
     directUsesEyeFboCache=!standaloneSbs&&cacheEye&&cacheEye[0]=='1'&&cacheEye[1]=='\0';
+#ifdef RMG_XR_ASYNC_PRESENTER
+    if(xrPresenter.Enabled()){
+        directCadenceEnabled=false;
+        directUsesEyeFboCache=false;
+    }
+#endif
     if(directUsesEyeFboCache)LogInfo("XRM64 eye target cache: per-runtime-image FBO reuse, conservative fallback");
     const char*idle=std::getenv("RMG_XR_COALESCE_IDLE");
     directIdleEnabled=directCadenceEnabled&&(!idle||idle[0]!='0');
@@ -119,6 +131,10 @@ bool InstallDirectBridge() {
         if(directSetSourceCompletion&&directShouldDeferPresent&&directAbortSourceCompletion){directSetSourceCompletion(this,CompleteSourceThunk);LogInfo("1.15Q source-completion trial ON; bounded hold, original render pose retained");}
         else {directSetSourceCompletion=nullptr;directShouldDeferPresent=nullptr;directAbortSourceCompletion=nullptr;LogError("1.15Q source-completion bridge unavailable; baseline presentation retained");}
     }
+#ifdef RMG_XR_ASYNC_PRESENTER
+    if(xrPresenter.Enabled())LogInfo("0.74A frame-wait=ASYNC (independent OpenXR presentation thread)");
+    else
+#endif
     LogInfo(std::string("0.74A frame-wait=")+(PipelinedWaitRequested()?"PIPELINED (worker prefetch, owner begin/end)":"SYNCHRONOUS (baseline)"));
     LogInfo(std::string("1.22E idle-submit coalescing=")+(directIdleEnabled?"ON; image-free VI only; at most one refresh interval/20ms":"OFF"));
     LogInfo("XRM64 0.13A direct bridge installed; native camera="+std::string(NativeCameraRequested()?"ON":"OFF")+"; same-tick eyes; internal copy isolation retained");
@@ -153,9 +169,21 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
 
         if (!PollEvents()) { directFatal = true; return false; }
         if (!sessionRunning) return false;
+#ifdef RMG_XR_ASYNC_PRESENTER
+        if(xrPresenter.Enabled()){
+            if(!xrPresenter.Prediction(directState)){
+                LogError("XR presentation stopped, code="+std::to_string(xrPresenter.Failure()));
+                directFatal=true;return false;
+            }
+        }else
+#endif
+        {
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
         directState = {XR_TYPE_FRAME_STATE};
         if(ObserveCadence())directCadence.Begin(rmgxr::cadence::Recorder::Now());
+#ifdef RMG_XR_ASYNC_PRESENTER
+        const double waitStart=rmgxr::cadence::Recorder::Now();
+#endif
         if(PipelinedWaitRequested()){
             if(directWaitStopping||!directWaitPipeline.Request(session,xrWaitFrame)){directFatal=true;return false;}
             XrResult result=XR_ERROR_RUNTIME_FAILURE;double workerMs=0;bool taken=false,readyBeforeBlock=false;
@@ -167,8 +195,12 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         if (!DirectCheck(rmgxr::perf::Measure(rmgxr::perf::Bucket::WaitFrame,[&]{return xrWaitFrame(session, &wait, &directState);}), "0.12A xrWaitFrame")) return false;
         }
         if(ObserveCadence())directCadence.Waited(rmgxr::cadence::Recorder::Now());
+#ifdef RMG_XR_ASYNC_PRESENTER
+        directClockWaitMs=rmgxr::cadence::Recorder::Now()-waitStart;
+#endif
         XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
         if (!DirectCheck(xrBeginFrame(session, &begin), "0.12A xrBeginFrame")) return false;
+        }
         UpdateControlsFocus(sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&directState.shouldRender);ApplyControlsReset();
         const int cameraMode=g_liveGameCameraLock.load();
         directPaperMarioTabletop=rmgxr::paper_tabletop::Enabled(cameraMode,directPaperMarioSupported);
@@ -196,8 +228,21 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         locate.space = NativeCameraRequested() ? localSpace : viewSpace;
         XrViewState views{XR_TYPE_VIEW_STATE};
         uint32_t count = 0;
-        if (!DirectCheck(xrLocateViews(session, &locate, &views, 2, &count, directViews.data()),
-                         "0.12A xrLocateViews")) return false;
+#ifdef RMG_XR_ASYNC_PRESENTER
+        // The worker is already consuming its current snapshot. Aim the
+        // render pose at the next presentation, without changing end times.
+        const auto period=directState.predictedDisplayPeriod;
+        if(xrPresenter.Enabled() && period>0 && locate.displayTime<INT64_MAX-period)
+            locate.displayTime+=period;
+#endif
+        auto located=xrLocateViews(session,&locate,&views,2,&count,directViews.data());
+#ifdef RMG_XR_ASYNC_PRESENTER
+        if(located==XR_ERROR_TIME_INVALID && locate.displayTime!=directState.predictedDisplayTime){
+            locate.displayTime=directState.predictedDisplayTime;
+            located=xrLocateViews(session,&locate,&views,2,&count,directViews.data());
+        }
+#endif
+        if (!DirectCheck(located,"0.12A xrLocateViews")) return false;
         const auto required = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
         if (count != 2 || (views.viewStateFlags & required) != required) return false;
 
@@ -289,6 +334,15 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         };
         auto deleteEyeTarget=[&](std::uint32_t name){const GLuint id=name;gl->glDeleteFramebuffers(1,&id);};
         for (unsigned eye = 0; complete && eye < 2; ++eye) {
+#ifdef RMG_XR_ASYNC_PRESENTER
+            if(xrPresenter.Enabled()){
+                const auto color=xrPresenter.Target(gl,::rmgxr::async_xr::Presenter::World,eye);
+                directColorImages[eye]=color;
+                complete=color&&attachAndCheck(directFbo[eye],color,directDepth[eye]);
+                directOwnership[eye]=complete?2:0;
+                continue;
+            }
+#endif
             uint32_t index = 0;
             XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
             const double imageStart=ObserveCadence()?rmgxr::cadence::Recorder::Now():0;
@@ -372,6 +426,9 @@ bool EndDirectFrame(bool allowLayer) {
     const bool queuedBeforeEnd=::rmgxr::frame_wait::ShouldPrefetchBeforeEnd(
         DirectWaitMode(),directBegun,allowLayer,fresh,directState.shouldRender,
         sessionState==XR_SESSION_STATE_FOCUSED,sessionRunning,directWaitStopping)&&
+#ifdef RMG_XR_ASYNC_PRESENTER
+        !xrPresenter.Enabled()&&
+#endif
         directWaitPipeline.Request(session,xrWaitFrame);
     if(queuedBeforeEnd&&ObserveCadence())directCadence.EarlyWaitQueued();
     if(fresh&&directMrMode==1&&!backdrop)FilterDirectKeyEdges();
@@ -403,9 +460,15 @@ bool EndDirectFrame(bool allowLayer) {
         }else if(fresh||directHudOwnership)directDialogueValid=false;
     }else directDialogueValid=false;
     if(allowLayer&&directState.shouldRender)CaptureDirectDesktop(fresh,hudFresh);
-    if (acquiredAny || directHudOwnership) gl->glFlush();
+#ifdef RMG_XR_ASYNC_PRESENTER
+    if (!xrPresenter.Enabled()) // Publish flushes after inserting the fences.
+#endif
+        if (acquiredAny || directHudOwnership) gl->glFlush();
     for (unsigned eye = 0; eye < 2; ++eye) {
         if (directOwnership[eye] == 2) {
+#ifdef RMG_XR_ASYNC_PRESENTER
+            if(xrPresenter.Enabled()){directOwnership[eye]=0;continue;}
+#endif
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             if (!DirectCheck(xrReleaseSwapchainImage(swapchains[eye], &release),
                              "0.12A.2 xrReleaseSwapchainImage")) fresh = false;
@@ -449,9 +512,26 @@ bool EndDirectFrame(bool allowLayer) {
     if(directHudLastMenu)hud.layerFlags=0; // Menus use opaque final-frame color, irrespective of desktop alpha.
     std::array<const XrCompositionLayerBaseHeader*,3> layers{};uint32_t layerCount=0;
     if(valid)layers[layerCount++]=header;
-    if(hudValid&&PlaceDirectHud(hud))layers[layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hud);
+    const bool showHud=hudValid&&PlaceDirectHud(hud);
+    if(showHud)layers[layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hud);
     XrCompositionLayerQuad resizeQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(allowLayer&&!directFatal&&directState.shouldRender&&PrepareQuestResizePanel(resizeQuad,layerCount))layers[layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&resizeQuad);
+    const bool showPanel=allowLayer&&!directFatal&&directState.shouldRender&&PrepareQuestResizePanel(resizeQuad,layerCount);
+    if(showPanel)layers[layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&resizeQuad);
+#ifdef RMG_XR_ASYNC_PRESENTER
+    if(xrPresenter.Enabled()){
+        directBegun=directReady=directViewsValid=false;
+        if(!allowLayer||directFatal)return !directFatal;
+        ::rmgxr::async_xr::Layers frame;
+        frame.world=valid;frame.space=layer.space;frame.eyes=pv;
+        frame.hud=showHud;frame.ui=hud;
+        frame.panel=showPanel;frame.editor=resizeQuad;
+        if(!xrPresenter.Publish(frame,fresh,hudFresh)){
+            LogError("XR exchange failed, code="+std::to_string(xrPresenter.Failure()));
+            directFatal=true;return false;
+        }
+        return true;
+    }
+#endif
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = directState.predictedDisplayTime;
     end.environmentBlendMode = blendMode;
@@ -460,6 +540,13 @@ bool EndDirectFrame(bool allowLayer) {
     if(directSerial<=3 || directSerial%120==0)LogInfo("0.15A HUD-layer="+std::to_string(hudValid)+" draws="+std::to_string(hudDraws)+" total-layers="+std::to_string(layerCount));
     const double cadenceEndStart=ObserveCadence()?rmgxr::cadence::Recorder::Now():0;
     const bool ended = DirectCheck(rmgxr::perf::Measure(rmgxr::perf::Bucket::EndFrame,[&]{return xrEndFrame(session, &end);}), "0.12A.2 xrEndFrame");
+#ifdef RMG_XR_ASYNC_PRESENTER
+    if(ended){
+        if(valid&&fresh)xrPresenter.clock.Produce(false);
+        xrPresenter.clock.Submit(double(directState.predictedDisplayPeriod)/1e6,directClockWaitMs,
+            rmgxr::cadence::Recorder::Now()-cadenceEndStart,0,valid&&fresh,valid&&held,!layerCount,showHud);
+    }
+#endif
     if(ended&&ObserveCadence()){
         directCadence.Finish(cadenceEndStart,rmgxr::cadence::Recorder::Now(),
             directState.predictedDisplayTime,directState.predictedDisplayPeriod,
@@ -492,6 +579,12 @@ bool EndDirectFrame(bool allowLayer) {
 
 bool RenderDirectFrame(bool forceSourceComplete=false) {
     if (!initialized) return false;
+#ifdef RMG_XR_ASYNC_PRESENTER
+    if(!forceSourceComplete&&sessionRunning){
+        auto stats=xrPresenter.clock.Sample(xrPresenter.Enabled(),int(directMrMode));
+        if(!stats.empty())LogInfo(stats);
+    }
+#endif
     // Only redundant, image-free VI presents can be coalesced. Never defer a
     // borrowed eye/HUD, source completion, menu, MR, window or sizing update.
     // Poll events even on this path; runtime STOPPING/focus transitions win.
@@ -587,6 +680,11 @@ void DestroyDirectBridge() {
     directWaitStopping=true;
     if (gl && directBegun) EndDirectFrame(false);
     StopDirectWait();
+#ifdef RMG_XR_ASYNC_PRESENTER
+    const auto sample=xrPresenter.clock.Sample(xrPresenter.Enabled(),int(directMrMode),true);
+    if(!sample.empty())LogInfo(sample);
+    xrPresenter.Clear(gl);
+#endif
     if(directCadenceEnabled&&directCadence.Pending())LogInfo(directCadence.Report());
     directCadence.Reset();directCadenceEnabled=directCadenceForced=false;
     directIdleEnabled=false;directLastSubmitMs=0;

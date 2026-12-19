@@ -67,6 +67,7 @@ class OpenXRContext
     bool IsInitialized() const;
 
   private:
+    bool InitializeWithTiming(QOpenGLContext* openGLContext, QWindow* window, int modeOverride, bool allowAsync);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

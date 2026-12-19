@@ -8,7 +8,7 @@ namespace rmgxr::camera_lock {
 // SM64's geo_process_camera allocates the screen-roll matrix followed by
 // the view matrix in its descending graphics pool. The master list uses
 // that view for world geometry, sometimes only after hundreds of objects.
-// Keep only the command context until a full lock requests the view.
+// Keep only the command context until a camera lock requests the view.
 struct DisplayListCamera {
     std::uint32_t next = 0, roll = 0;
 

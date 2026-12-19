@@ -25,6 +25,7 @@ void CoreXRInputSetEnabled(bool on){questEnabled=on;}
 #include <RMG-Core/VRSettings.hpp>
 #include <RMG-Core/RomHeader.hpp>
 #include <RMG-Core/PaperMarioTabletop.hpp>
+#include "3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRCameraModes.h"
 #include "XR/OpenXRContext.hpp"
 #include "UserInterface/Widget/VRFixesWidget.hpp"
 #include "UserInterface/Widget/KeybindButton.hpp"
@@ -652,15 +653,39 @@ int main(int argc,char**argv){
   const auto before=profiles;
   const auto globals=values;
   constexpr char paperMd5[]="A722F8161FF489943191330BF8416496";
+  static_assert(rmgxr::camera_lock::FollowYaw==4);
+  {
+   SettingsDialog d;
+   const int row=d.xrGameCameraLockComboBox->findData(rmgxr::camera_lock::FollowYaw);
+   assert(row==3);
+   d.xrGameCameraLockComboBox->setCurrentIndex(row);
+   assert(XR::cameraLock==4);
+   d.saveVRSettings();
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock)==4);
+  }
+  {
+   SettingsDialog d;
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==4);
+   assert(d.xrGameCameraLockComboBox->currentText()=="Follow game camera (yaw only)");
+   d.gameSection=paperMd5;
+   d.currentGameHeader.CRC1=0x65eee53a;
+   d.currentGameHeader.CRC2=0xed7d733c;
+   d.ShowGameVRTab();
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==4);
+   assert(d.xrGameCameraLockComboBox->currentIndex()==4);
+  }
+  values=globals;
   const auto profile=RMGVRSettings::ProfileSection(paperMd5);
   const auto oldBattle=profile+"-Battle";
   CoreSettingsSetValue(SettingsID::GUI_XR_GameProfileSaved,oldBattle,true);
   CoreSettingsSetValue(SettingsID::GUI_XR_WorldYaw,oldBattle,-45.f);
   {
    SettingsDialog d;
-   assert(d.xrGameCameraLockComboBox->count()==3); // Global settings.
+   assert(d.xrGameCameraLockComboBox->count()==4); // Global settings.
+   assert(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode)<0);
    d.ShowGameVRTab();
-   assert(d.xrGameCameraLockComboBox->count()==3); // Other game.
+   assert(d.xrGameCameraLockComboBox->count()==4); // Other game.
+   assert(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode)<0);
   }
   {
    SettingsDialog d;
@@ -668,7 +693,9 @@ int main(int argc,char**argv){
    d.currentGameHeader.CRC1=0x65eee53a;
    d.currentGameHeader.CRC2=0xed7d733c;
    d.ShowGameVRTab();
-   assert(d.xrGameCameraLockComboBox->count()==4);
+   assert(d.xrGameCameraLockComboBox->count()==5);
+   assert(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode)==3);
+   assert(d.xrGameCameraLockComboBox->findData(rmgxr::camera_lock::FollowYaw)==4);
    d.xrUseGameProfile->setChecked(true);
    d.xrGameCameraLockComboBox->setCurrentIndex(rmgxr::paper_tabletop::Mode);
    d.xrWorldYawSlider->setValue(23);

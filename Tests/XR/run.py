@@ -41,6 +41,7 @@ gpu.append('cold_flat_vr_gpu')
 cpu.append('planning_canvas')
 cpu.append('raster_dot_coverage')
 cpu.append('game_camera_zoom')
+cpu.append('frame_exchange')
 if options.gpu:
     q = subprocess.run(['pkg-config', '--cflags', '--libs', 'Qt6OpenGL'],
                        env=env, capture_output=True, text=True, check=True)

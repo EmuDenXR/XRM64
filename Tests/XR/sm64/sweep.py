@@ -52,6 +52,9 @@ def main():
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--package', type=Path, required=True)
     parser.add_argument('--worker', type=Path, required=True)
+    modes = {'full': 2, 'rotation': 1, 'yaw': 4}
+    parser.add_argument('--lock', choices=modes, default='full',
+                        help='Compare full lock, rotation lock or yaw follow with normal camera')
     parser.add_argument('--out', type=Path, help='New directory (default: timestamped folder next to worker)')
     parser.add_argument('--stages', nargs='+', type=int, choices=list(STAGES), default=list(STAGES))
     parser.add_argument('--jobs', type=int, choices=[1, 2, 3, 4], default=2)
@@ -76,7 +79,7 @@ def main():
     shutil.copyfile(args.worker, worker)
     env = environment(runtime)
     meta = dict(started=datetime.datetime.now().astimezone().isoformat(), rom_md5=ROM_MD5, stages=stages,
-                files={k: sha(runtime / k) for k in (CORE, GFX, RSP, 'worker.exe')},
+                lock=args.lock, files={k: sha(runtime / k) for k in (CORE, GFX, RSP, 'worker.exe')},
                 flags={k: v for k, v in env.items() if k.startswith('RMG_XR_')})
     (out / 'run.json').write_text(json.dumps(meta, indent=2))
 
@@ -96,8 +99,9 @@ def main():
         (case / 'exit.json').write_text(json.dumps(dict(code=code, seconds=duration)))
         print(f'{stage:02d} {STAGES[stage]} mode={mode} worker={code} ({duration}s)', flush=True)
 
+    lock_mode = modes[args.lock]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        list(pool.map(launch, [(stage, mode) for stage in stages for mode in (2, 0)]))
+        list(pool.map(launch, [(stage, mode) for stage in stages for mode in (lock_mode, 0)]))
     if hashlib.md5(rom.read_bytes()).hexdigest() != ROM_MD5:
         raise RuntimeError('ROM changed during the run')
     from report import summarize

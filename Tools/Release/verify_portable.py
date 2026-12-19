@@ -12,6 +12,7 @@ from audit_publication import path_issue, secret_findings
 
 package = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else PACKAGE
 assert (package / 'portable.txt').is_file()
+assert (package / 'interface-preview.txt').is_file(), 'Missing VR sidebar and library UI marker'
 assert (package / 'XRM64.exe').is_file()
 assert not any(package.glob('*.cmd')), 'Portable preview launches from XRM64.exe'
 assert not any((package / name).exists() for name in ('RMG.exe', 'XRMG64.exe')), 'Obsolete executable name in package'

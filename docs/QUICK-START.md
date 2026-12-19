@@ -22,6 +22,12 @@ scale for one game, use **Save to per-game settings**.
 
 During play, press **Tab** to switch between VR and Flat. To fetch box art, use **Download covers** in the library.
 
+### Headset timing and camera movement
+
+Open **XRM64.exe** normally. In Native VR and mixed reality, XRM64 sends completed stereo images to OpenXR independently of the emulation clock. If the headset runs at 90 Hz, a game can still run at its original speed even when the runtime temporarily accepts fewer frames. The number of distinct images depends on the game and your hardware.
+
+In **VR Settings → World**, select **Follow game camera (yaw only)** to keep left and right turns while filtering camera tilt and roll. **Lock camera rotation** also removes those turns. Camera tracking varies by game and scene. Tabletop is experimental.
+
 ## Quest Touch and scene placement
 
 In **VR Settings → Controllers**, enable **Use Quest Touch controllers for game input (global)**. Quest Touch controls Player 1 in OpenXR even if **Input Device** is set to **None**. For a game-specific mapping, enable **Use custom Quest controls for this game** in that game's VR settings.

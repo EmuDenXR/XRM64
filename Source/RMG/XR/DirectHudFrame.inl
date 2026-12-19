@@ -7,6 +7,14 @@ bool DirectHudRequested() const {const char*p=std::getenv("RMG_XR_NATIVE_HUD");r
 bool BeginDirectHud(){
     if(!DirectHudRequested()||hudSwapchain==XR_NULL_HANDLE)return false;
     if(directHudReady)return true;
+#ifdef RMG_XR_ASYNC_PRESENTER
+    if(xrPresenter.Enabled()){
+        directHudImage=xrPresenter.Target(gl,::rmgxr::async_xr::Presenter::Hud);
+        if(!directHudImage){directFatal=true;return false;}
+        directHudOwnership=2;
+    }else
+#endif
+    {
     uint32_t index=0;XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     if(!DirectCheck(xrAcquireSwapchainImage(hudSwapchain,&acquire,&index),"0.15A HUD acquire"))return false;
     directHudOwnership=1;
@@ -15,13 +23,14 @@ bool BeginDirectHud(){
     if(!DirectCheck(result,"0.15A HUD wait"))return false;
     directHudOwnership=2;
     if(index>=hudSwapchainImages.size()){directFatal=true;return false;}
+    directHudImage=hudSwapchainImages[index].image;
+    }
     GLint fbo=0,renderbuffer=0;GLfloat color[4]{},clearDepth=1;GLboolean mask[4]{},depthMask=GL_TRUE;
     gl->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);gl->glGetFloatv(GL_COLOR_CLEAR_VALUE,color);gl->glGetBooleanv(GL_COLOR_WRITEMASK,mask);
     gl->glGetIntegerv(GL_RENDERBUFFER_BINDING,&renderbuffer);gl->glGetFloatv(GL_DEPTH_CLEAR_VALUE,&clearDepth);gl->glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
     const bool scissor=gl->glIsEnabled(GL_SCISSOR_TEST);
     if(!directHudFbo)gl->glGenFramebuffers(1,&directHudFbo);
     gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER,directHudFbo);
-    directHudImage=hudSwapchainImages[index].image;
     gl->glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,directHudImage,0);
     if(!directHudDepth)gl->glGenRenderbuffers(1,&directHudDepth);
     gl->glBindRenderbuffer(GL_RENDERBUFFER,directHudDepth);
@@ -43,8 +52,14 @@ bool BeginDirectHud(){
 bool FinishDirectHud(bool fresh,bool freshWorld,bool heldWorld,bool allowLayer){
     const bool acquired=directHudOwnership!=0;
     if(directHudOwnership==2){
+#ifdef RMG_XR_ASYNC_PRESENTER
+        if(xrPresenter.Enabled())directHudOwnership=0;
+        else
+#endif
+        {
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(DirectCheck(xrReleaseSwapchainImage(hudSwapchain,&release),"0.15A HUD release"))directHudOwnership=0;else fresh=false;
+        }
     }else if(acquired)fresh=false;
     if(fresh&&!directFatal){directHudLastValid=true;directHudLastOnly=!freshWorld&&!heldWorld;}
     else if(acquired||freshWorld){directHudLastValid=false;directHudLastOnly=false;}

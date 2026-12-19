@@ -44,6 +44,7 @@
 #include <windows.h>
 #include <RMG-Core/VRSettings.hpp>
 #include <RMG-Core/PaperMarioTabletop.hpp>
+#include "3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRCameraModes.h"
 #include <RMG-Core/RomHeader.hpp>
 #include <unknwn.h> // IUnknown declarations used by OpenXR MSFT extension structs
 
@@ -51,6 +52,8 @@
 #define XR_USE_GRAPHICS_API_OPENGL
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "AsyncPresenter.hpp"
+#define RMG_XR_ASYNC_PRESENTER 1
 #include "QuestControllerActions.hpp"
 #include "QuestBindingStorage.hpp"
 #include "QuestResize.hpp"
@@ -295,7 +298,7 @@ int TakeLiveModeRequest(){return rmgxr::live_mode::Take();}
 void SetLiveStandaloneSbs(float size,float depth,float convergence){g_liveSbsSize.store(std::clamp(size,.25f,2.f));g_liveSbsDepth.store(std::clamp(depth,0.f,2.f));g_liveSbsConvergence.store(std::clamp(convergence,.25f,20.f));}
 void SetLiveDesktopDisplay(int mode){g_liveDesktopDisplay.store(mode==2?1:std::clamp(mode,0,3),std::memory_order_relaxed);}
 
-void SetLiveGameCameraLock(int mode){g_liveGameCameraLock=std::clamp(mode,0,rmgxr::paper_tabletop::Mode);}
+void SetLiveGameCameraLock(int mode){g_liveGameCameraLock=std::clamp(mode,0,rmgxr::camera_lock::FollowYaw);}
 void RequestControlsReset(){CoreXRInputSetCameraBasis(false,1,0,0,1);CoreXRInputClear();g_controlsResetRequests.fetch_add(1);}
 bool RequestMrEdgeCapture(){
     const char* path=std::getenv("XRM64_MR_EDGE_CAPTURE_DIR");
@@ -351,6 +354,7 @@ void SetLiveStereoConvergence(float convergence)
 
 struct OpenXRContext::Impl
 {
+    ::rmgxr::async_xr::Presenter xrPresenter;
 #include "DirectEyeFrame.inl"
 #include "DirectEyeDiagnostics.inl"
 #include "DirectDesktopMirror.inl"
@@ -917,7 +921,7 @@ struct OpenXRContext::Impl
         return true;
     }
 
-    bool CreateSession()
+    bool CreateSession(bool allowAsync)
     {
         auto* nativeInterface = glContext->nativeInterface<QNativeInterface::QWGLContext>();
         if (nativeInterface == nullptr)
@@ -941,14 +945,28 @@ struct OpenXRContext::Impl
         }
 
         XrGraphicsBindingOpenGLWin32KHR graphicsBinding{XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR};
-        graphicsBinding.hDC = hdc;
-        graphicsBinding.hGLRC = hglrc;
+        const bool requestAsync=allowAsync && DirectRequested() && NativeCameraRequested() &&
+            qEnvironmentVariableIntValue("RMG_XR_ASYNC_CLOCK")==1;
+        if(requestAsync&&!xrPresenter.Create(glContext,hdc,hglrc))
+            LogWarning("XR clock: shared GL unavailable, using original timing");
+        ::rmgxr::async_xr::Presenter::Binding binding(xrPresenter.context);
+        if(!binding.Good())return false;
+        graphicsBinding.hDC = xrPresenter.Enabled()?xrPresenter.context.Dc():hdc;
+        graphicsBinding.hGLRC = xrPresenter.Enabled()?xrPresenter.context.Rc():hglrc;
 
         XrSessionCreateInfo sessionInfo{XR_TYPE_SESSION_CREATE_INFO};
         sessionInfo.next = &graphicsBinding;
         sessionInfo.systemId = systemId;
 
-        if (!Check(xrCreateSession(instance, &sessionInfo, &session), "xrCreateSession"))
+        auto created=xrCreateSession(instance, &sessionInfo, &session);
+        if(!binding.Restore())return false;
+        if(XR_FAILED(created)&&xrPresenter.Enabled()){
+            LogWarning("XR clock: runtime rejected shared context, retrying with original timing");
+            xrPresenter.context.Destroy();
+            graphicsBinding.hDC=hdc;graphicsBinding.hGLRC=hglrc;session=XR_NULL_HANDLE;
+            created=xrCreateSession(instance,&sessionInfo,&session);
+        }
+        if (!Check(created, "xrCreateSession"))
         {
             return false;
         }
@@ -1436,7 +1454,7 @@ void main()
         if(directHud){
             info.usageFlags|=XR_SWAPCHAIN_USAGE_SAMPLED_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
             result=xrCreateSwapchain(session,&info,&hudSwapchain);
-            if(XR_FAILED(result)){
+            if(XR_FAILED(result)&&!xrPresenter.Enabled()){
                 info.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
                 result=xrCreateSwapchain(session,&info,&hudSwapchain);
             }
@@ -1467,7 +1485,7 @@ void main()
                 "Live Headlocked HUD images could not be opened; other XR rendering remains active.");
         }
 
-        if (!CreateHudCopyResources())
+        if (!xrPresenter.Enabled() && !CreateHudCopyResources())
         {
             return disableOptionalHud(
                 "Live Headlocked HUD copy resources failed; other XR rendering remains active.");
@@ -2982,6 +3000,8 @@ void main()
 
         directKeyEdgesSupported=NativeCameraRequested()&&activeSwapchainCount==2&&
             (selectedFormat==kPreferredSwapchainFormatSrgb||selectedFormat==kPreferredSwapchainFormatRgba);
+        ::rmgxr::async_xr::Presenter::Binding binding(xrPresenter.context);
+        if(!binding.Good()||(xrPresenter.Enabled()&&!directKeyEdgesSupported))return false;
         for (uint32_t eye = 0; eye < activeSwapchainCount; ++eye)
         {
             XrSwapchainCreateInfo swapchainInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -2998,7 +3018,7 @@ void main()
             if(directKeyEdgesSupported){
                 swapchainInfo.usageFlags|=XR_SWAPCHAIN_USAGE_SAMPLED_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
                 result=xrCreateSwapchain(session,&swapchainInfo,&swapchains[eye]);
-                if(XR_FAILED(result)){
+                if(XR_FAILED(result)&&!xrPresenter.Enabled()){
                     directKeyEdgesSupported=false;
                     swapchainInfo.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
                     result=xrCreateSwapchain(session,&swapchainInfo,&swapchains[eye]);
@@ -3041,6 +3061,18 @@ void main()
         {
             return false;
         }
+        if(xrPresenter.Enabled()){
+            using Presenter=::rmgxr::async_xr::Presenter;
+            for(unsigned eye=0;eye<2;++eye)
+                xrPresenter.SetDestination(Presenter::World,eye,swapchains[eye],swapchainImages[eye],swapchainWidth,swapchainHeight);
+            xrPresenter.SetDestination(Presenter::Hud,0,hudSwapchain,hudSwapchainImages,hudSwapchainWidth,hudSwapchainHeight);
+            // Do not create a new runtime chain on the producer once the
+            // session context has moved to the presentation thread.
+            if(CreateResizeChain())
+                xrPresenter.SetDestination(Presenter::Panel,0,resizeSwapchain,resizeImages,768,192);
+            else resizePanelFailed=true;
+        }
+        if(!binding.Restore())return false;
 
         gl->glGenFramebuffers(1, &copyFramebuffer);
         if (copyFramebuffer == 0)
@@ -3165,6 +3197,8 @@ void main()
                         return false;
                     }
                     sessionRunning = true;directWaitStopping=false;
+                    if(xrPresenter.Enabled()&&!xrPresenter.Start(session,blendMode,GLenum(resizeFormat)))
+                        return false;
                     LogInfo(std::string("OpenXR session started (") + ModeName() + " mode).");
                 }
                 else if (sessionState == XR_SESSION_STATE_STOPPING && sessionRunning)
@@ -3179,6 +3213,7 @@ void main()
                 else if (sessionState == XR_SESSION_STATE_EXITING ||
                          sessionState == XR_SESSION_STATE_LOSS_PENDING)
                 {
+                    xrPresenter.Stop();
                     exitRequested = true;
                     sessionRunning = false;
                 }
@@ -3192,6 +3227,7 @@ void main()
                 break;
             }
             case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
+                xrPresenter.Stop();
                 if(DirectRequested())
                     ::rmgxr::hud_history::InvalidateSession(directLastPairValid,directHudLastValid,
                         directHudLastOnly,directHudLastMenu,directDesktopMirror);
@@ -3776,6 +3812,7 @@ void main()
         }
 
         questActions.DestroySpaces();questResize.Reset();InvalidateQuestSizing();
+        ::rmgxr::async_xr::Presenter::Binding teardown(xrPresenter.context);
         if(resizeSwapchain){xrDestroySwapchain(resizeSwapchain);resizeSwapchain=XR_NULL_HANDLE;}resizeImages.clear();resizePanelFailed=false;
         if (hudSwapchain != XR_NULL_HANDLE)
         {
@@ -3827,6 +3864,8 @@ void main()
             xrDestroySession(session);
             session = XR_NULL_HANDLE;
         }
+        teardown.Restore();
+        xrPresenter.context.Destroy();
 
         questActions.Destroy();
         if (instance != XR_NULL_HANDLE)
@@ -3879,6 +3918,12 @@ OpenXRContext::~OpenXRContext()
 }
 
 bool OpenXRContext::Initialize(QOpenGLContext* openGLContext, QWindow* window, int modeOverride)
+{
+    return InitializeWithTiming(openGLContext, window, modeOverride, true);
+}
+
+bool OpenXRContext::InitializeWithTiming(QOpenGLContext* openGLContext, QWindow* window,
+                                         int modeOverride, bool allowAsync)
 {
     if (impl->initialized)
     {
@@ -3969,10 +4014,18 @@ bool OpenXRContext::Initialize(QOpenGLContext* openGLContext, QWindow* window, i
     if (impl->gl == nullptr ||
         !impl->CreateInstance() ||
         !impl->SelectSystem() ||
-        !impl->CreateSession() ||
+        !impl->CreateSession(allowAsync) ||
         !impl->CreateSwapchain())
     {
+        // A runtime may accept the shared context but reject transfer usage
+        // on its eye images. Discard the partial session before retrying.
+        const bool retry = allowAsync && impl->xrPresenter.Enabled();
         impl->Destroy();
+        if (retry && QOpenGLContext::currentContext() == openGLContext)
+        {
+            LogWarning("XR clock: async setup failed, retrying with original timing");
+            return InitializeWithTiming(openGLContext, window, modeOverride, false);
+        }
         return false;
     }
 

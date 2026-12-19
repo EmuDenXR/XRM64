@@ -7,6 +7,7 @@
 #include "m64p_plugin.h"
 #include "m64p_common.h"
 #include "eye_bridge.hpp"
+#include "RMGXRCameraModes.h"
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -144,7 +145,7 @@ static void frame(unsigned vi){
 int main(int argc,char** argv){
     if(argc!=5)fail("worker <runtime> <US z64> <level ID> <lock mode>");
     sm64::lockMode=std::stoul(argv[4]);
-    if(sm64::lockMode!=0 && sm64::lockMode!=2)fail("lock mode");
+    if(sm64::lockMode>2 && sm64::lockMode!=rmgxr::camera_lock::FollowYaw)fail("lock mode");
     const auto runtime=fs::absolute(argv[1]);
     level=std::stoi(argv[3]);
     if(!((level>=4 && level<=24)||(level>=26 && level<=31)||level==33||level==34||level==36))fail("invalid level");

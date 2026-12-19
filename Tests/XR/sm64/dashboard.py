@@ -16,6 +16,10 @@ def timeline(samples):
 
 
 def render(meta, results, timelines):
+    mode = {'rotation': 'تثبيت الدوران فقط', 'yaw': 'متابعة الدوران الأفقي وتثبيت الميل'}.get(
+        meta.get('lock'), 'تثبيت المكان والدوران')
+    reference = ('ثبات الميل ومتابعة هدف الكاميرا ولفّها الأفقي'
+                 if meta.get('lock') == 'yaw' else 'مرجع ثابت')
     labels = {'Stable': ('ok', 'ثابت في المسار'),
               'No lock signal': ('off', 'غاب التثبيت'),
               'Intermittent': ('gap', 'تثبيت متقطّع')}
@@ -30,6 +34,10 @@ def render(meta, results, timelines):
             summary += ' · Missing VIs ' + item['missing_vi_ranges']
         if item.get('max_position_error') not in ('', None):
             summary += f" · Max camera error {item['max_position_error']} units / {item['max_direction_error_deg']}°"
+        if 'max_yaw_error_deg' in item:
+            summary += (f" · Yaw error {item['max_yaw_error_deg']}° · Pitch variation {item['pitch_span_deg']}°"
+                        f" · Roll {item['max_roll_deg']}° · Focus error {item['max_focus_error']} units"
+                        f" · Lost framing in {item['lost_framing']} frames")
 
         def ratio(k, total):
             return f"{item[k]} / {item[total]}" if total in item else '—'
@@ -69,8 +77,8 @@ def render(meta, results, timelines):
     td span{font-weight:600}details{margin:22px 0}summary{cursor:pointer;font-weight:600}
     footer{font-size:13px;word-break:break-all}a{color:#8edbff}li{margin:.4em 0}
     </style><main><header dir="ltr">XRM64 &nbsp; / &nbsp; SM64 · US <small>TABLETOP &nbsp; / &nbsp; MR</small></header>
-    <h1>ثبات الكاميرا أثناء حركة ماريو</h1>
-    <p>اختبار من مدخل كل مرحلة. نفس أوامر الحركة مع تثبيت المكان والدوران، ثم بالكاميرا العادية.
+    <h1>""" + mode + """ أثناء حركة ماريو</h1>
+    <p>اختبار من مدخل كل مرحلة. بنقارن الوضع ده بالكاميرا العادية بنفس أوامر الحركة.
     المقارنة بتستخدم صور العينين من المحاكي مع نظارة افتراضية ثابتة.</p>
     <nav aria-label="فلتر النتائج">""" + controls + """</nav>
     <p>اقرأ الشريط من الشمال لليمين. <span class="ok">الأخضر للتثبيت</span> و<span class="off">الأحمر للانقطاع</span>. مرّر المؤشر على أي جزء عشان تشوف توقيته.</p>
@@ -81,7 +89,7 @@ def render(meta, results, timelines):
     <li>فريمات التثبيت هي عدد الفريمات اللي فيها المحاكي أعلن عن تثبيت الكاميرا، من إجمالي فريمات اللعب اللي اتقاست.</li>
     <li>التطابق مع العادي معناه إن بصمة ألوان كل عين مطابقة لنفس العين والتثبيت مقفول، في نفس وضع ماريو وكاميرا اللعبة. ارتفاع التطابق مع غياب التثبيت علامة على المشكلة.</li>
     <li>أطول انقطاع محسوب بعدد فريمات اللعب المتتالية. الدوران هو أقصى تغيّر في اتجاه كاميرا اللعبة الأصلية من بداية القياس، قبل تصحيح المحاكي.</li>
-    <li>النتيجة الثابتة بتتطلب مرجع ثابت، وحركة فعلية، وتوافق الكاميرا مع بيانات اللعبة، واختلاف الصورتين عن الوضع العادي في ٩٠٪ على الأقل من المقارنات.</li>
+    <li>النتيجة الثابتة بتتطلب """ + reference + """، وحركة فعلية، وتوافق الكاميرا مع بيانات اللعبة، واختلاف الصورتين عن الوضع العادي في ٩٠٪ على الأقل من المقارنات.</li>
     <li>الاختبار بيغطي مسار قصير في أول منطقة من كل مرحلة. بقية الغرف والنجوم وتجربة النظارة الفعلية خارج نطاقه.</li>
     </ul></details><footer dir="ltr">""" + escape(meta['started']) + ' · <a href="results.csv">CSV</a> · <a href="results.json">JSON</a> · <a href="run.json">Run details</a>' + """
     </footer></main><script>

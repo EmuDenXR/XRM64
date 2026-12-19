@@ -11,6 +11,8 @@ https://github.com/user-attachments/assets/ee7cffdd-1030-4500-aebd-4667bdc5f89b
 ## Windows preview
 
 - Play in native VR with head tracking, on a 2D theater screen or in a stereoscopic 3D window.
+- Run the game and headset on independent clocks in Native VR and mixed reality. Asynchronous presentation is enabled by default.
+- Choose **Follow game camera (yaw only)** under **VR Settings → World** to follow turns while keeping the horizon level.
 - Use standalone side-by-side (SBS) output on the desktop without OpenXR.
 - Move, rotate and resize the scene with Quest Touch controllers. Adjust the world, HUD and background and save layouts and bindings per game.
 - Use Shader Hunter to hide or adjust individual visual elements.

@@ -1,19 +1,21 @@
-# XRM64 0.1.2
+# XRM64 0.2.0
 
-## What changed
+## Smoother headset playback
 
-- **Super Mario 64** — Fixed cases where the world would turn or move with Mario while position and rotation were locked. Stick directions now follow your view after you rotate the world in experimental Tabletop mode.
-- **Yoshi’s Story** — Improved the depth and placement of scenery and foreground layers in VR and mixed reality.
-- **OpenXR 3D Window** — Fixed clipping at the edges as the scene moves. Selecting Normal Camera now exits the 3D window in the headset as well as in the menu.
-- **Rendering** — Fixed display errors after resizing the emulator window and improved background coverage at wide viewing angles.
-- **Controllers** — Improved Quest stick mapping, combined analog and digital input, and GameCube adapter support.
+Open **XRM64.exe** as usual. Asynchronous presentation is now on by default in **Native VR and mixed reality**. The emulator runs on its own clock while OpenXR receives the latest complete stereo pair. This helps prevent the game from slowing to half the headset refresh rate when the runtime falls behind.
 
-The Super Mario 64 camera lock passed automated checks on the entry paths of 30 stages in the US version. These checks use a simulated headset pose. Other routes and camera transitions may still behave differently.
+In a Super Mario 64 test with Virtual Desktop at 90 Hz, the emulation clock averaged about 60 video interrupts per second. Games keep their original animation rates. Results vary by game, hardware and runtime.
+
+## Camera controls
+
+- **Follow game camera (yaw only)** keeps left and right turns while filtering pitch and roll. Find it in **VR Settings → World**.
+- **Lock camera rotation** now handles more camera turns while following the player.
+- **Super Mario 64** has improved framing in steep views and during dialogue. Tabletop remains experimental.
 
 ## How to update
 
-If you use **0.1.1** with automatic updates enabled in **Settings → Interface**, open XRM64 and let it finish updating before starting a game. The updater keeps your saves, settings and custom Shader Hunter profiles.
+**Already on 0.1.2?** With automatic updates enabled in **Settings → Interface**, launch XRM64 and let the update finish before starting a game. Your saves, settings and custom Shader Hunter profiles stay in place.
 
-For a fresh install, extract **XRM64-0.1.2-Windows-x64.zip** and open **XRM64.exe**. Games are not included.
+**New installation?** Download **XRM64-0.2.0-Windows-x64.zip**, extract the entire folder and run **XRM64.exe**. Games are not included.
 
 [Quick Start](../QUICK-START.md)
