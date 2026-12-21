@@ -62,7 +62,102 @@ XrPosef nativeAnchor{};
 bool nativeAnchorValid = false;
 std::array<rmgxr::projection::Matrix,2> directNativeProjection{};
 bool directNativeFrame=false;
-bool directPaperMarioSupported=false, directPaperMarioTabletop=false;
+bool directPaperMarioSupported=false;
+unsigned directPaperMarioTabletop=0;
+::XR::quest::PaperBattleLayout paperBattle;
+::XR::quest::ResizeSizes directSizing;
+using PaperBattleQuery=int(*)();
+PaperBattleQuery directPaperBattleQuery=nullptr;
+using PaperSkySetter=void(*)(const float*);
+PaperSkySetter directPaperSkySetter=nullptr;
+::XR::quest::ResizeSizes paperSkyBase{};
+std::array<float,3> paperSkyRotation{};
+bool paperSkyCalibrated=false;
+// The Paper Mario sky and speech follow the stage already. Preserve their
+// local adjustments as the ordinary room-space panels move with the group.
+struct SpeechRatio {
+    float width=0,distance=0,ratio=0;
+    float Get(const ::XR::quest::ResizeSizes& s) const {
+        if(ratio>0&&s.hud==width&&s.hudDistance==distance)return ratio;
+        return s.hudDistance>0?s.hud/s.hudDistance:0.f;
+    }
+};
+std::array<SpeechRatio,2> speechRatios{};
+struct EditCalibration {
+    bool calibrated=false;
+    ::XR::quest::ResizeSizes base{};
+    std::array<float,3> rotation{};
+    SpeechRatio speech{};
+} entryCalibration;
+
+void RememberCalibration(bool battle){
+    entryCalibration={paperSkyCalibrated,paperSkyBase,paperSkyRotation,speechRatios[battle]};
+}
+void RestoreCalibration(bool battle){
+    speechRatios[battle]=entryCalibration.speech;
+    if(battle)return;
+    paperSkyCalibrated=entryCalibration.calibrated;
+    paperSkyBase=entryCalibration.base;
+    paperSkyRotation=entryCalibration.rotation;
+}
+void LinkPaperLayers(const ::XR::quest::ResizeSizes& a,const ::XR::quest::ResizeSizes& b,bool battle){
+    auto& speech=speechRatios[battle];
+    speech={b.hud,b.hudDistance,speech.Get(a)};
+    if(battle||!paperSkyCalibrated)return;
+    const auto& from=a.backgroundControls;
+    const auto& to=b.backgroundControls;
+    auto& base=paperSkyBase.backgroundControls;
+    const float factor=b.world/a.world;
+    // Update the neutral values, keeping (panel - neutral) / worldScale
+    // and panelSize / neutralSize invariant, including while hidden.
+    base.x=to.x-(from.x-base.x)*factor;
+    base.y=to.y-(from.y-base.y)*factor;
+    base.distance=to.distance-(from.distance-base.distance)*factor;
+    paperSkyBase.background=b.background*(paperSkyBase.background/a.background);
+    paperSkyBase.height=b.height*(paperSkyBase.height/a.height);
+    paperSkyRotation[0]+=to.yaw-from.yaw;
+    paperSkyRotation[1]+=to.pitch-from.pitch;
+    paperSkyRotation[2]+=to.roll-from.roll;
+}
+void UpdatePaperSky() {
+    if (!directPaperSkySetter) return;
+    // Old room-space panel coordinates do not describe a position on the
+    // stage. Keep them as the neutral setting for live adjustments.
+    if (directPaperMarioTabletop!=rmgxr::paper_tabletop::Hybrid || directBattleScene ||
+        directStereoWindow || !directBackgroundFrame || directOptions.backgroundPlacement!=1 ||
+        directMrMode!=1 || directMrHide) {
+        directPaperSkySetter(nullptr);
+        return;
+    }
+    if (!paperSkyCalibrated) {
+        paperSkyBase=directSizing;
+        paperSkyRotation=directBackgroundRotation;
+        paperSkyCalibrated=true;
+    }
+    const auto& bg=directSizing.backgroundControls;
+    const auto& base=paperSkyBase.backgroundControls;
+    XrPosef delta{};
+    delta.orientation=rmgxr::projection::WorldRotation(directBackgroundRotation[0]-paperSkyRotation[0],
+        directBackgroundRotation[1]-paperSkyRotation[1],directBackgroundRotation[2]-paperSkyRotation[2]);
+    const float units=NativeUnitsPerMeter()/directInputWorldScale;
+    delta.position={units*(bg.x-base.x),units*(bg.y-base.y),units*(base.distance-bg.distance)};
+    auto adjustment=rmgxr::projection::PoseMatrix(delta);
+    for (int r=0;r<3;++r) {
+        adjustment[r]*=directSizing.background/paperSkyBase.background;
+        adjustment[4+r]*=directSizing.height/paperSkyBase.height;
+    }
+    directPaperSkySetter(adjustment.data());
+}
+// Sample once, before input. Switching camera or presentation is not a scene change.
+bool directBattleScene=false;
+::XR::quest::QuickSettings directOptions{};
+::XR::quest::QuickSettings SceneOptions()const{
+    return directBattleScene && paperBattle.hasOptions ? paperBattle.options : ::XR::quest::LiveQuickSettings();
+}
+rmgxr::projection::WorldPlacement DirectWorldPlacement()const{
+    const auto& s=directSizing;
+    return rmgxr::projection::ClampWorld({s.world,s.worldX,s.worldY,s.worldDepth,s.yaw,s.pitch,s.roll});
+}
 std::array<float,3> directHeadPositionGame{};
 bool NativeCameraRequested() const {
     const char* p=std::getenv("RMG_XR_NATIVE_CAMERA");return p && p[0]=='1';
@@ -112,6 +207,8 @@ bool InstallDirectBridge() {
     directLockedInputQuery=reinterpret_cast<LockedInputQuery>(GetProcAddress(module,"RMGXR_NativeStereo_GetLockedInputYaw"));
     directMenuQuery=reinterpret_cast<DirectMenuQuery>(GetProcAddress(module,"RMGXR_NativeStereo_GetMenuPresentation"));
     directPaperDialogueQuery=reinterpret_cast<PaperDialogueQuery>(GetProcAddress(module,"RMGXR_NativeStereo_GetPaperSpeechAnchor"));
+    directPaperSkySetter=reinterpret_cast<PaperSkySetter>(GetProcAddress(module,"RMGXR_NativeStereo_SetPaperSkyAdjustment"));
+    directPaperBattleQuery=reinterpret_cast<PaperBattleQuery>(GetProcAddress(module,"RMGXR_NativeStereo_IsPaperBattle"));
     directDesktopGameRectQuery=reinterpret_cast<DirectDesktopGameRectQuery>(
         GetProcAddress(module,"RMGXR_NativeStereo_GetDesktopGameRect"));
     directSurroundQuery=reinterpret_cast<DirectSurroundQuery>(GetProcAddress(module,"RMGXR_NativeStereo_GetSourceSurround"));
@@ -165,9 +262,10 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         return false;
     }
     if (!directBegun) {
-        SyncStereoWindowPresentation();
-
+        directBattleScene=directPaperMarioSupported && directPaperBattleQuery && directPaperBattleQuery()!=0;
         if (!PollEvents()) { directFatal = true; return false; }
+        directOptions=SceneOptions();
+        SyncStereoWindowPresentation(directOptions.window,directOptions.depth);
         if (!sessionRunning) return false;
 #ifdef RMG_XR_ASYNC_PRESENTER
         if(xrPresenter.Enabled()){
@@ -202,10 +300,15 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         if (!DirectCheck(xrBeginFrame(session, &begin), "0.12A xrBeginFrame")) return false;
         }
         UpdateControlsFocus(sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&directState.shouldRender);ApplyControlsReset();
-        const int cameraMode=g_liveGameCameraLock.load();
-        directPaperMarioTabletop=rmgxr::paper_tabletop::Enabled(cameraMode,directPaperMarioSupported);
-        UpdateQuestSizing(directState.predictedDisplayTime);
-        const unsigned nextMr=unsigned(std::clamp(g_liveMrMode.load(),0,2));
+        const int cameraMode=directOptions.camera;
+        directPaperMarioTabletop=rmgxr::paper_tabletop::Enabled(cameraMode,directPaperMarioSupported)?unsigned(cameraMode):0u;
+        const bool wasBattle=paperBattle.active;
+        UpdateQuestSizing(directState.predictedDisplayTime,directBattleScene);
+        if(wasBattle!=paperBattle.active){
+            directLastPairValid=directHudLastValid=directDialogueValid=false;
+            directDesktopMirror.Invalidate();
+        }
+        const unsigned nextMr=unsigned(std::clamp(directOptions.mr,0,2));
         const auto nextKey=g_liveMrKeyRgb.load();
         if(nextMr!=directMrMode||(nextMr&&nextKey!=directMrKeyRgb)){
             directLastPairValid=false;
@@ -216,7 +319,7 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         }
         directMrKeyRgb=nextKey;
         directCameraLock=unsigned(rmgxr::paper_tabletop::CameraLock(cameraMode));
-        directMrMode=nextMr;directMrHide=g_liveMrHideBackdrop.load();directMrBackdrop=directTitleBackdrop=false;
+        directMrMode=nextMr;directMrHide=directOptions.Hidden();directMrBackdrop=directTitleBackdrop=false;
         directBegun = true;
         directReady = false;
         directViewsValid = false;
@@ -260,7 +363,7 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
             const float unitsPerMeter=NativeUnitsPerMeter();
             ApplyDirectRecenter();
             if (!nativeAnchorValid) nativeAnchorValid=rmgxr::projection::HeadPose(directViews,nativeAnchor);
-            const auto placement=rmgxr::projection::ClampWorld({g_liveWorldScale.load(std::memory_order_relaxed),g_liveWorldX.load(std::memory_order_relaxed),g_liveWorldY.load(std::memory_order_relaxed),g_liveWorldDepth.load(std::memory_order_relaxed),g_liveWorldYaw.load(),g_liveWorldPitch.load(),g_liveWorldRoll.load()});
+            const auto placement=DirectWorldPlacement();
             directWorldRotated=std::abs(placement.yaw)>.001f||std::abs(placement.pitch)>.001f||std::abs(placement.roll)>.001f;
             const auto worldAnchor=rmgxr::projection::PlaceWorld(nativeAnchor,placement);directInputWorldAnchor=worldAnchor;directInputWorldScale=placement.scale;
             if (!nativeAnchorValid || !rmgxr::projection::BuildNative(directViews,worldAnchor,
@@ -279,16 +382,18 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         }
         // Snapshot once per source frame: both eyes and all pieces share it.
         // Independent of world scale/offset; follows the same recenter anchor.
-        directBackgroundFrame=directNativeFrame&&g_liveBackgroundEnabled.load(std::memory_order_relaxed)&&nativeAnchorValid;
-        directBackgroundCopies=unsigned(std::clamp(g_liveBackgroundCopies.load(std::memory_order_relaxed),0,16));
-        directBackgroundParallax=g_liveBackgroundParallax.load(std::memory_order_relaxed);
+        const auto& bg=directSizing.backgroundControls;
+        directBackgroundFrame=directNativeFrame&&bg.enabled&&nativeAnchorValid;
+        directBackgroundCopies=unsigned(std::clamp(directOptions.copies,0,16));
+        directBackgroundParallax=directOptions.parallax;
         XrPosef backgroundAnchor=nativeAnchor;
-        if(directBackgroundFrame&&g_liveBackgroundPlacement.load(std::memory_order_relaxed)==0)
+        if(directBackgroundFrame&&directOptions.backgroundPlacement==0)
             directBackgroundFrame=rmgxr::projection::HeadPose(directViews,backgroundAnchor);
         if(directBackgroundFrame)directBackgroundFrame=rmgxr::projection::BuildScreenPlane(directViews,backgroundAnchor,
-            g_liveBackgroundWidth.load(std::memory_order_relaxed),g_liveBackgroundHeight.load(std::memory_order_relaxed),g_liveBackgroundDistance.load(std::memory_order_relaxed),
-            g_liveBackgroundX.load(std::memory_order_relaxed),g_liveBackgroundY.load(std::memory_order_relaxed),directBackgroundProjection,
+            directSizing.background,directSizing.height,bg.distance,
+            bg.x,bg.y,directBackgroundProjection,
             rmgxr::projection::WorldRotation(directBackgroundRotation[0],directBackgroundRotation[1],directBackgroundRotation[2]));
+        UpdatePaperSky();
         directViewsValid = true;
     }
     // A display-only cycle must NOT acquire/release an unwritten image: doing
@@ -296,7 +401,11 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
     if (!out) return true;
     if (!directViewsValid) return false;
     out->mixedRealityKeyRgb=directMrKeyRgb;
-    if(out->requestStateOnly){out->serial=directSerial;out->gameCameraLock=directPaperMarioTabletop&&!directStereoWindow?rmgxr::paper_tabletop::Mode:directCameraLock;out->mixedRealityMode=directMrMode;out->mixedRealityHideBackdrop=directMrHide?1:0;return true;}
+    // Pass the selected policy through both metadata and draw requests.
+    // The camera math still uses fixed-pose correction for both Tabletop modes.
+    out->gameCameraLock=directNativeFrame&&!directStereoWindow&&directMrMode!=2
+        ?unsigned(directOptions.camera):directCameraLock;
+    if(out->requestStateOnly){out->serial=directSerial;out->mixedRealityMode=directMrMode;out->mixedRealityHideBackdrop=directMrHide?(directMrMode==1?1u:2u):0u;return true;}
     if (out->requestHud && !BeginDirectHud()) return false;
     if (!directReady && !out->requestHud) {
         GLint savedFbo = 0, savedRb = 0;
@@ -396,12 +505,12 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
     out->serial = directSerial;
     for (unsigned eye=0;eye<2;++eye)
         std::copy(directPlaneProjection[eye].begin(),directPlaneProjection[eye].end(),out->clipFromPlane[eye]);
-    out->gameCameraLock=directPaperMarioTabletop&&!directStereoWindow?rmgxr::paper_tabletop::Mode:directCameraLock;out->mixedRealityMode=directMrMode;out->mixedRealityHideBackdrop=directMrHide?1:0;
+    out->mixedRealityMode=directMrMode;out->mixedRealityHideBackdrop=directMrHide?(directMrMode==1?1u:2u):0u;
     out->backgroundCopies=directBackgroundCopies;out->backgroundParallax=directBackgroundParallax;
     out->backgroundScreen=directBackgroundFrame?1:0;
     if(directBackgroundFrame)for(unsigned e=0;e<2;++e)std::copy(directBackgroundProjection[e].begin(),directBackgroundProjection[e].end(),out->clipFromBackground[e]);
     out->manualPlaneDistance=2.5f;out->manualPlaneWidth=2.f;out->manualGameUnitsPerMetre=NativeUnitsPerMeter();
-        if(directNativeFrame){const auto placement=rmgxr::projection::ClampWorld({g_liveWorldScale.load(std::memory_order_relaxed),g_liveWorldX.load(std::memory_order_relaxed),g_liveWorldY.load(std::memory_order_relaxed),g_liveWorldDepth.load(std::memory_order_relaxed),g_liveWorldYaw.load(),g_liveWorldPitch.load(),g_liveWorldRoll.load()});out->manualPlaneDistance*=placement.scale;out->manualPlaneWidth*=placement.scale;out->manualGameUnitsPerMetre/=placement.scale;}
+        if(directNativeFrame){const auto placement=DirectWorldPlacement();out->manualPlaneDistance*=placement.scale;out->manualPlaneWidth*=placement.scale;out->manualGameUnitsPerMetre/=placement.scale;}
         out->nativeCamera = directNativeFrame ? 1U : 0U;
     if (out->nativeCamera) for(unsigned eye=0;eye<2;++eye)
         std::copy(directNativeProjection[eye].begin(),directNativeProjection[eye].end(),out->clipFromGameView[eye]);
@@ -438,24 +547,30 @@ bool EndDirectFrame(bool allowLayer) {
     const bool hudFresh=allowLayer&&directHudReady&&!directFatal&&(directMenuCopied||directSurroundFresh||(stats&&hudDraws>0));
     if(hudFresh){
         directHudLastMenu=directMenuCopied;
-        directHudLastStartup=directMenuCopied&&directPaperMarioSupported&&
-            (directPresentationMode==RMGXR_MENU_PRESENTATION_OPAQUE_CARD||
-             directPresentationMode==RMGXR_MENU_PRESENTATION_START_SCREEN);
+        const bool tabletop=directNativeFrame&&!directStereoWindow&&directMrMode!=2&&
+            rmgxr::tabletop::IsTabletop(directOptions.camera);
+        directHudLastStartup=directMenuCopied&&
+            ((directPresentationMode==RMGXR_MENU_PRESENTATION_OPAQUE_CARD&&(tabletop||directPaperMarioSupported))||
+             (directPresentationMode==RMGXR_MENU_PRESENTATION_START_SCREEN&&directPaperMarioSupported));
     }
-    if(directPaperMarioTabletop&&directPaperDialogueQuery&&directNativeFrame&&!directMenuActive){
+    // The yaw-follow camera has a moving view of the speaker. Ask for that
+    // frame's anchor without switching the game to the fixed tabletop camera.
+    const bool yawDialogue=directPaperMarioSupported&&directCameraLock==rmgxr::camera_lock::FollowYaw&&
+        directOptions.hudPlacement==1;
+    if((directPaperMarioTabletop||yawDialogue)&&directPaperDialogueQuery&&directNativeFrame&&
+       !directStereoWindow&&!directMenuActive){
         std::array<float,3> speechView{};
         std::array<float,2> speechTail{};
         const bool anchored=directPaperDialogueQuery(directSerial,speechView.data(),speechTail.data());
         if(hudFresh){
-            const float width=g_liveHudWidth.load(std::memory_order_relaxed);
-            const float distance=g_liveHudDistance.load(std::memory_order_relaxed);
-            directDialogueValid=directViewsValid&&!directSurroundFresh&&anchored&&distance>0;
+            const float ratio=speechRatios[directBattleScene].Get(directSizing);
+            directDialogueValid=directViewsValid&&!directSurroundFresh&&anchored&&ratio>0;
             if(directDialogueValid){
                 directDialogueWorld=directInputWorldAnchor;
                 directDialogueScale=directInputWorldScale/NativeUnitsPerMeter();
                 directDialogueSpeaker=speechView;
                 directDialogueTail=speechTail;
-                directDialogueWidthToDistance=width/distance;
+                directDialogueWidthToDistance=ratio;
             }
         }else if(fresh||directHudOwnership)directDialogueValid=false;
     }else directDialogueValid=false;
@@ -588,7 +703,7 @@ bool RenderDirectFrame(bool forceSourceComplete=false) {
     // Only redundant, image-free VI presents can be coalesced. Never defer a
     // borrowed eye/HUD, source completion, menu, MR, window or sizing update.
     // Poll events even on this path; runtime STOPPING/focus transitions win.
-    const bool idleEligible=directIdleEnabled&&!forceSourceComplete&&!directBegun&&
+    const bool idleEligible=directIdleEnabled&&!directPaperMarioSupported&&!forceSourceComplete&&!directBegun&&
         !directFatal&&!directWaitStopping&&sessionRunning&&directState.shouldRender&&
         sessionState==XR_SESSION_STATE_FOCUSED&&directLastPairValid&&directNativeFrame&&
         !directStereoWindow&&!directMenuActive&&(!directMenuQuery||directMenuQuery()==0)&&
@@ -642,11 +757,11 @@ bool RenderDirectFrame(bool forceSourceComplete=false) {
         // relative to the headset needs to be undone.
         std::array<float,16> camera{};
         camera[0]=camera[5]=camera[10]=camera[15]=1;
-        fixedInput=XR::MarioTabletopInput(directViews,directInputWorldAnchor,camera,camera,inputBasis);
+        fixedInput=XR::CameraRelativeTabletopInput(directViews,directInputWorldAnchor,camera,camera,inputBasis);
     }else if(inputReady&&directCameraLock&&directLockedInputFrameQuery&&
              directLockedInputFrameQuery(inputCurrent.data(),inputReference.data())){
-        fixedInput=directMario64
-            ? XR::MarioTabletopInput(directViews,directInputWorldAnchor,inputCurrent,inputReference,inputBasis)
+        fixedInput=(directMario64||(!directPaperMarioSupported&&rmgxr::tabletop::IsTabletop(directOptions.camera)))
+            ? XR::CameraRelativeTabletopInput(directViews,directInputWorldAnchor,inputCurrent,inputReference,inputBasis)
             : XR::FixedWorldInput(directViews,directInputWorldAnchor,directInputWorldScale,NativeUnitsPerMeter(),inputCurrent,inputReference,inputBasis);
     }
     CoreXRInputSetCameraBasis(fixedInput,inputBasis[0],inputBasis[1],inputBasis[2],inputBasis[3]);

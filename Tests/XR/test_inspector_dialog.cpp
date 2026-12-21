@@ -50,6 +50,78 @@ void pump(int ms){QEventLoop loop;QTimer::singleShot(ms,&loop,&QEventLoop::quit)
 }
 namespace UserInterface::Dialog {
 struct HunterControlDialogTest {
+ static void scopedProfiles(){
+  const QDir dir(QString::fromStdString(profileDirectory+"/RMG-XR/HunterProfiles"));
+  const auto other=dir.filePath("GAUNTLET_LEGENDS.rmgxr-hunter.csv");
+  const auto paper=dir.filePath("PAPER_MARIO.rmgxr-hunter.csv");
+  auto create=[](const QString& file,const QByteArray& label){
+   QFile f(file);require(f.open(QIODevice::WriteOnly),"profile fixture");
+   f.write("# rmgxr-hunter-profile enabled=1\nschema,scope,key,mode,distance,scale,offset_x,offset_y,opacity,enabled,label\n"
+           "1.06B,0,00b11654ed68cf48,6,1.5,1,0,0,1,1,\""+label+"\"\n");
+  };
+  create(other,"Compass frame");create(paper,"hud group");
+  const auto untouched=readFile(other);
+  const auto oldGame=activeGame;
+  activeGame="GAUNTLET_LEGENDS";
+  const auto previousReads=stateReads,previousPreviews=previewCalls,previousDisables=disables;
+  auto wire=[](HunterControlDialog& window){
+   window.getStateFn=stateFn;window.getCandidateFn=candidateFn;window.commandFn=commandFn;window.previewProfileFn=previewFn;
+  };
+  {
+   HunterControlDialog window(nullptr,true);wire(window);
+   window.setGameScope("PAPER MARIO         ",false);
+   window.resize(960,700);window.show();QApplication::processEvents();
+   auto*editor=window.profileEditor;
+   auto*files=editor->findChild<QComboBox*>("hunterProfileFiles");
+   auto*rules=editor->findChild<QTableWidget*>("hunterProfileRules");
+   require(window.tabs->currentWidget()==editor&&!window.tabs->isTabEnabled(0),"offline session shows live controls");
+   require(files->count()==1&&files->currentData()==paper&&!files->isEnabled(),"library scope did not isolate Paper Mario");
+   require(files->isHidden()&&editor->findChild<QLabel*>("hunterProfileGame")->text()=="PAPER MARIO","game label missing");
+   require(rules->rowCount()==1&&rules->item(0,1)->text()=="hud group","wrong rules for Paper Mario");
+   window.grab().save("Tests/XR/results/hunter-scoped-paper.png");
+   editor->session("GAUNTLET_LEGENDS",other,true,99);
+   require(!editor->followRunningGame(),"foreign session stole the selection");
+   editor->findChild<QPushButton*>("hunterProfileRefresh")->click();
+   require(files->count()==1&&files->currentData()==paper,"reload revealed other profiles");
+   rules->item(0,1)->setText("Paper only");editor->saveEditor();
+   require(readFile(paper).contains("Paper only")&&readFile(other)==untouched,"wrong profile saved");
+   window.hide();
+  }
+  require(stateReads==previousReads&&previewCalls==previousPreviews&&disables==previousDisables,"offline panel touched the engine");
+  {
+   HunterControlDialog window(nullptr,true);wire(window);
+   window.setGameScope("Killer Instinct Gold",false);
+   window.resize(960,700);window.show();QApplication::processEvents();
+   auto*files=window.findChild<QComboBox*>("hunterProfileFiles");
+   require(files->count()==1&&files->currentText()=="Killer_Instinct_Gold"&&
+       window.findChild<QTableWidget*>("hunterProfileRules")->rowCount()==0,"missing profile borrowed another game's rules");
+   require(!QFileInfo::exists(files->currentData().toString()),"opening an empty profile created a file");
+   window.grab().save("Tests/XR/results/hunter-scoped-empty.png");
+  }
+  {
+   HunterControlDialog window(nullptr,true);wire(window);
+   window.setGameScope("",false);
+   require(!window.findChild<QComboBox*>("hunterProfileFiles")->count()&&
+       !window.findChild<QPushButton*>("hunterProfileSave")->isEnabled(),"unknown title selected a file");
+  }
+  {
+   HunterControlDialog window(nullptr,true);wire(window);
+   activeGame="PAPER_MARIO";window.setGameScope("PAPER MARIO",true);
+   window.show();QApplication::processEvents();
+   require(window.profileEditor->editingActiveGame()&&window.tabs->isTabEnabled(0),"matching live session unavailable");
+   activeGame="GAUNTLET_LEGENDS";window.refreshFromPlugin();
+   require(window.tabs->currentWidget()==window.profileEditor&&!window.tabs->isTabEnabled(0)&&
+       window.findChild<QComboBox*>("hunterProfileFiles")->currentData()==paper,"live switch replaced the selected game");
+  }
+  {
+   HunterControlDialog window(nullptr,true);wire(window);
+   window.show();QApplication::processEvents();
+   auto*files=window.findChild<QComboBox*>("hunterProfileFiles");
+   require(files->isEnabled()&&files->findData(paper)>=0&&files->findData(other)>=0,"global browser lost its game list");
+  }
+  activeGame=oldGame;
+  std::cout<<"Scoped profiles PASS: saved, empty, unknown, reload, isolated save, live transition and global list.\n";
+ }
  static void run(){
   QTemporaryDir folder;require(folder.isValid(),"temp folder");profileDirectory=folder.path().toStdString();HunterControlDialog d;d.getStateFn=stateFn;d.getCandidateFn=candidateFn;d.commandFn=commandFn;d.previewProfileFn=previewFn;
   require(!d.refreshTimer.isActive(),"hidden polling");d.refreshFromPlugin();require(stateReads==0,"hidden reads");QElapsedTimer clock;clock.start();d.show();QApplication::processEvents();const auto first=clock.elapsed();require(d.tableWidget->rowCount()==2000,"row count");auto*cell=d.tableWidget->item(0,10);++generation;clock.restart();d.refreshFromPlugin();QApplication::processEvents();const auto update=clock.elapsed();require(update<500&&d.tableWidget->item(0,10)==cell,"refresh stability/performance");
@@ -122,6 +194,7 @@ struct HunterControlDialogTest {
   panel->enableCheckBox->setChecked(true);require(enginePreview,"embedded live preview unavailable");
   settingsTabs.setCurrentIndex(0);QApplication::processEvents();
   require(!panel->refreshTimer.isActive()&&!enginePreview,"leaving Hunter retained live effects");
+  scopedProfiles();
   std::cout<<"Qt shared Hunter draft PASS: 2000 rows first="<<first<<"ms update="<<update<<"ms; stable selection, shared preview/save, offline isolation, embedded panel and suspended hidden preview\n";
  }
 };

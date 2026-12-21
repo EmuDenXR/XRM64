@@ -23,6 +23,7 @@ struct RMGXRDirectEyeFrame {
     std::uint32_t backgroundCopies=0;
     float backgroundParallax=1.f;
     std::uint32_t requestStateOnly=0;
+    // Visibility flags. Legacy 0/1 affects 3D MR only. Bit 1 opts into hiding native skies.
     std::uint32_t mixedRealityMode=0,mixedRealityHideBackdrop=1;
     std::uint32_t gameCameraLock=0;
     float manualPlaneDistance=2.5f,manualPlaneWidth=2.f,manualGameUnitsPerMetre=100.f;

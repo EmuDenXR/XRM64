@@ -512,11 +512,17 @@ enum class SettingsID
     GUI_XR_MRKeyRgb,
     GUI_XR_HudYaw, GUI_XR_HudPitch, GUI_XR_HudRoll,
     GUI_XR_ResolutionScalePercent,
+    GUI_XR_PaperBattleLayout,
+    GUI_XR_BackgroundYaw, GUI_XR_BackgroundPitch, GUI_XR_BackgroundRoll,
+    GUI_XR_PaperBattleOptions, GUI_XR_HideSky,
     Invalid
 };
 
 // saves settings to file
 bool CoreSettingsSave(void);
+
+// Commit only this section, leaving temporary runtime overrides unsaved.
+bool CoreSettingsSaveSection(const std::string& section);
 
 // upgrades existing settings to new version
 bool CoreSettingsUpgrade(void);

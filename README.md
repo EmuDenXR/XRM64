@@ -14,7 +14,8 @@ https://github.com/user-attachments/assets/ee7cffdd-1030-4500-aebd-4667bdc5f89b
 - Run the game and headset on independent clocks in Native VR and mixed reality. Asynchronous presentation is enabled by default.
 - Choose **Follow game camera (yaw only)** under **VR Settings → World** to follow turns while keeping the horizon level.
 - Use standalone side-by-side (SBS) output on the desktop without OpenXR.
-- Move, rotate and resize the scene with Quest Touch controllers. Adjust the world, HUD and background and save layouts and bindings per game.
+- Try **Tabletop: Interactive Camera** to hold the scene steady and reframe when the view changes. **All Still Camera** keeps one fixed view.
+- Move, rotate and resize the world, room-fixed HUD and backdrop together with Quest Touch. Open quick settings in the headset to adjust the camera and save layouts per game.
 - Use Shader Hunter to hide or adjust individual visual elements.
 
 Extract the Windows ZIP and open **XRM64.exe**. Starting with 0.1.1, the Windows app checks for updates at startup. You can manage automatic updates in **Settings → Interface**.

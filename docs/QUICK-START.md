@@ -26,15 +26,42 @@ During play, press **Tab** to switch between VR and Flat. To fetch box art, use 
 
 Open **XRM64.exe** normally. In Native VR and mixed reality, XRM64 sends completed stereo images to OpenXR independently of the emulation clock. If the headset runs at 90 Hz, a game can still run at its original speed even when the runtime temporarily accepts fewer frames. The number of distinct images depends on the game and your hardware.
 
-In **VR Settings → World**, select **Follow game camera (yaw only)** to keep left and right turns while filtering camera tilt and roll. **Lock camera rotation** also removes those turns. Camera tracking varies by game and scene. Tabletop is experimental.
+In **VR Settings → World**, select **Follow game camera (yaw only)** to keep left and right turns while filtering camera tilt and roll. **Lock camera rotation** also removes those turns. Camera tracking varies by game and scene. Both experimental Tabletop modes are available globally and in each game profile. Choosing one turns off the OpenXR 3D window.
+
+- **Interactive Camera** waits for a steady 3D view, then holds the scene in place. It can reframe after a camera cut or when the action moves out of view. Paper Mario (US) also uses the game's room events. In some games only the viewing direction can be stabilized. A slow doorway pan can be missed, or a sudden turn can look like a cut.
+- **All Still Camera** keeps the original angle and position even through menus. Select **Normal Camera** and return to Tabletop to pick a new view.
+
+Start in a playable 3D scene. If the game supplies no reliable camera, its own view continues. Use **Room fixed** for the HUD and background to keep them in place when you move your head.
 
 ## Quest Touch and scene placement
 
 In **VR Settings → Controllers**, enable **Use Quest Touch controllers for game input (global)**. Quest Touch controls Player 1 in OpenXR even if **Input Device** is set to **None**. For a game-specific mapping, enable **Use custom Quest controls for this game** in that game's VR settings.
 
-Hold both stick clicks to enter scene editing. Press **Y** to select All, World, HUD or Background. Use the sticks to move the selection and both grips to rotate or resize it. **X** resets the selection, **A** keeps the changes, and **B** undoes the edit.
+Hold both stick clicks to enter scene editing. **ALL LINKED** starts enabled. Use one grip to move the scene or both grips to rotate and resize it around the midpoint between your hands. The world, room-fixed HUD and backdrop stay together. Head-locked panels still follow your head.
+
+Release both grips and tap the **left trigger** on All to switch between linked and separate resizing for this session. Press **Y** to select World, HUD, Background or All. Use the sticks to move the selection. **X** resets the selection, **A** keeps the changes, and **B** undoes the edit.
 
 Use **Save to per-game settings** to keep the layout for that game. **Reset All** restores the World, HUD and Background defaults.
+
+### Quick VR settings on Quest
+
+In Native VR, hold both stick clicks until the scene editor appears, release them, then squeeze the **right trigger**. Use **X / Y** for the previous or next tab. Move the **left stick** up or down to select a row and left or right to change it. Center the stick between changes.
+
+| Tab | Controls |
+| --- | --- |
+| Mixed Reality | Choose Native VR, 3D world in room or Floating screen. **Game sky** controls the scenery separately in Native VR and 3D MR. Floating screen shows the complete source image. |
+| Display | Toggle the OpenXR 3D window and adjust stereo depth. |
+| World | Change the camera, scale and position. Choosing a camera leaves the 3D window. Choose Interactive or All Still for Tabletop. |
+| HUD | Set the anchor, size, offsets and distance. |
+| Background | Set scrolling parallax speed, extra copies per side, anchor and placement. For a misplaced sky, set **Game sky** to **Shown** and use **Reset placement**. This leaves the world and HUD in place. |
+
+Press **A** on a setting to keep the changes for this session. **B** undoes changes since opening the menu or last saving. Gameplay controls resume after you release the buttons.
+
+To keep changes across launches, move **up once from the first row of any tab** and press **A**. Wait for the saved message. Use **A** or **B** to close, or **A** to retry if saving failed.
+
+- **Save Game Settings** (**Save Field Settings** in Paper Mario US) enables the current game's independent VR profile. It saves the menu settings and World, HUD and Background layout.
+- **Save Battle Settings** appears automatically during a Paper Mario (US) battle. It saves that fight layout and the menu settings for subsequent battles without changing Field settings. Older battle layouts still work. They inherit the Field menu settings until you save Battle settings separately.
+- The game keeps running. When the scene changes, the menu switches to the new scene and discards any unconfirmed menu preview. The Virtual Desktop passthrough key color stays global.
 
 ## Mixed reality
 

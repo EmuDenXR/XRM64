@@ -20,6 +20,7 @@
 
 #ifdef RMG_XR
 #include "XR/OpenXRContext.hpp"
+#include "XR/QuestQuickSettings.hpp"
 #endif // RMG_XR
 
 #include <QSignalBlocker>
@@ -258,6 +259,9 @@ SettingsDialog::~SettingsDialog(void)
 #ifdef RMG_XR
     if (this->xrLiveTuningReady && !this->xrLiveTuningCommitted)
     {
+        // A headset save may have completed since the last 100 ms UI poll.
+        if (XR::quest::LiveQuickSettings().savedRevision != questQuickSavedSeen)
+            syncQuestSizing();
         CoreXRInputSetEnabled(initialQuestControllers);
         if(CoreHasRomOpen())XR::SetLiveMode(initialXrMode);
         XR::SetLiveDesktopDisplay(initialDesktopDisplay);
@@ -1825,7 +1829,7 @@ void SettingsDialog::previewXrWorld(){
  VRNumericControls::Value(xrWorldDepthValue,xrWorldDepthSlider->value()/100.);
  VRNumericControls::Value(xrWorldYawValue,xrWorldYawSlider->value());VRNumericControls::Value(xrWorldPitchValue,xrWorldPitchSlider->value());VRNumericControls::Value(xrWorldRollValue,xrWorldRollSlider->value());
 #ifdef RMG_XR
- if(this->canPreviewVR()&&(xrGameProfileMode||XR::GetLiveGameCameraLock()!=rmgxr::paper_tabletop::Mode))
+ if(this->canPreviewVR() && (xrGameProfileMode || RMGVRSettings::ActiveProfile().empty()))
      XR::SetLiveGameCameraLock(xrGameCameraLockComboBox->currentData().toInt());
  if(this->canPreviewVR())XR::SetLiveWorldRotation(xrWorldYawSlider->value(),xrWorldPitchSlider->value(),xrWorldRollSlider->value());
  if(this->canPreviewVR())XR::SetLiveWorld(this->xrWorldSizeSlider->value()/200.f,this->xrWorldXSlider->value()/100.f,this->xrWorldYSlider->value()/100.f,this->xrWorldDepthSlider->value()/100.f);
@@ -1941,8 +1945,14 @@ void SettingsDialog::loadVRSettings(void)
     const bool readGameProfile = xrGameProfileMode &&
         (CoreSettingsGetBoolValue(SettingsID::GUI_XR_UseGameProfile, gameProfile) ||
          CoreSettingsGetBoolValue(SettingsID::GUI_XR_GameProfileSaved, gameProfile));
-    xrResolutionScale->setValue(RMGVRSettings::ResolutionScalePercent(
-        readGameProfile ? gameProfile : std::string{}));
+    const auto profile = readGameProfile ? gameProfile : std::string{};
+    xrResolutionScale->setValue(RMGVRSettings::ResolutionScalePercent(profile));
+    {
+        // Loading another game's profile must never preview it in the running ROM.
+        const QSignalBlocker mode(xrMrMode),hide(xrMrHide);
+        xrMrMode->setCurrentIndex(RMGVRSettings::MixedReality(profile));
+        xrMrHide->setChecked(RMGVRSettings::HideBackdrop(profile));
+    }
     xrLayerRotationsReset = false;
     if (stereoWindowGroup)
     {
@@ -1961,6 +1971,23 @@ void SettingsDialog::loadVRSettings(void)
     this->xrWorldSizeSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldScale)*200.f));
     this->xrWorldXSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldOffsetX)*100.f));
     this->xrWorldYSlider->setValue(std::lround(xrFloat(SettingsID::GUI_XR_WorldOffsetY)*100.f));
+    // Scope changes refresh only the description. Keep every camera ID selectable
+    // while loading defaults, an independent game profile or a live Quest edit.
+    const bool paper = xrGameProfileMode &&
+        rmgxr::paper_tabletop::Supported(currentGameHeader.CRC1, currentGameHeader.CRC2);
+    const auto interactive = paper
+        ? tr("Frames each room on entry, then holds the world still as Mario moves.")
+        : tr("Reframes after a detected scene change, then holds the world still. Detection varies by game.");
+    const auto fixed = tr("Keeps the same angle and position across rooms and menus. Move your head to look around.");
+    const int interactiveRow = xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Hybrid);
+    const int fixedRow = xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode);
+    xrGameCameraLockComboBox->setItemText(interactiveRow, paper
+        ? tr("Tabletop: Interactive Camera (Recommended)") : tr("Tabletop: Interactive Camera (Experimental)"));
+    xrGameCameraLockComboBox->setItemData(interactiveRow, interactive, Qt::ToolTipRole);
+    xrGameCameraLockComboBox->setItemData(fixedRow, fixed, Qt::ToolTipRole);
+    if (auto* help = xrWorldGroupBox->findChild<QLabel*>("xrTabletopCameraHelp"))
+        help->setText(tr("<b>Interactive Camera</b> — %1<br><b>All Still Camera</b> — %2")
+                          .arg(interactive.toHtmlEscaped(), fixed.toHtmlEscaped()));
     const int cameraMode = xrInt(SettingsID::GUI_XR_GameCameraLock);
     const int cameraIndex = xrGameCameraLockComboBox->findData(cameraMode);
     xrGameCameraLockComboBox->setCurrentIndex(cameraIndex >= 0 ? cameraIndex :
@@ -2058,23 +2085,32 @@ void SettingsDialog::setupVRNumericControls(){
 #endif
     });
     xrWorldSizeSlider->setRange(2,6400); // Enforce1%..3200% on every dialog entry, before editor binding.
-    xrWorldSizeSlider->setToolTip(tr("World size: 1% to 3200%. Both World and All allow the full world range; HUD/background stop at their own limits."));
-    // Paper Mario reserves ID 3, so the visible row can differ from the saved mode.
+    xrWorldSizeSlider->setToolTip(tr("World size ranges from 1% to 3200%. In All Linked, resizing stops when any linked layer reaches its limit. Select World to resize it independently."));
+    // The persistent camera IDs are independent of the order in the menu.
     for (int row = 0; row < xrGameCameraLockComboBox->count(); ++row)
         xrGameCameraLockComboBox->setItemData(row, row);
+    xrGameCameraLockComboBox->addItem(tr("Tabletop: Interactive Camera (Experimental)"), rmgxr::paper_tabletop::Hybrid);
+    xrGameCameraLockComboBox->addItem(tr("Tabletop: All Still Camera"), rmgxr::paper_tabletop::Mode);
+    auto* help = new QLabel(xrWorldGroupBox);
+    help->setObjectName("xrTabletopCameraHelp");
+    help->setWordWrap(true);
+    xrWorldControlsLayout->removeWidget(xrResetControlsToCameraButton);
+    xrWorldControlsLayout->addWidget(help, 9, 0, 1, 2);
+    xrWorldControlsLayout->addWidget(xrResetControlsToCameraButton, 10, 0, 1, 2);
     xrGameCameraLockComboBox->addItem(tr("Follow game camera (yaw only)"), rmgxr::camera_lock::FollowYaw);
     connect(xrGameCameraLockComboBox,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{previewXrWorld();});
     connect(xrGameCameraLockComboBox, qOverload<int>(&QComboBox::activated), this, [this](int row)
     {
         const int mode = xrGameCameraLockComboBox->itemData(row).toInt();
-        if (mode != 0 || !stereoWindowGroup)
+        if (!stereoWindowGroup || (mode != 0 && !rmgxr::paper_tabletop::IsTabletop(mode)))
             return;
 
 #ifdef RMG_XR
         if (canPreviewVR())
             XR::SetLiveGameCameraLock(mode);
 #endif
-        // Activation also fires when Normal Camera was already selected.
+        // Re-selecting the current camera should also leave the 3D window.
+        // Loading settings or syncing from Quest must keep the saved window state.
         if (stereoWindowGroup->isChecked())
             stereoWindowGroup->setChecked(false);
         else
@@ -2204,7 +2240,62 @@ void SettingsDialog::syncQuestSizing(bool initial){
     // defaults. Never copy an independent game's values into those defaults.
     const bool importLive = xrGameProfileMode || !CoreSettingsGetBoolValue(
         SettingsID::GUI_XR_UseGameProfile, RMGVRSettings::ProfileSection(active.MD5));
-    if(!initial && !importLive)return;
+    const auto quick=XR::quest::LiveQuickSettings();
+    const bool headsetSaved=quick.savedRevision && quick.savedRevision!=questQuickSavedSeen;
+    questQuickSavedSeen=quick.savedRevision;
+    if(initial || headsetSaved){
+        initialMrMode=quick.mr;initialMrHide=quick.hideBackdrop;
+    }
+    if(headsetSaved && !initial && !importLive && (questQuickSeen || questSizingSeen)){
+        // The active ROM just switched from inheriting globals to its own
+        // profile. Discard imported previews before OK can write them globally.
+        const bool ready=xrLiveTuningReady;
+        xrLiveTuningReady=false;
+        loadVRSettings();
+        xrLiveTuningReady=ready;
+        questQuickSeen=questSizingSeen=0;
+    }
+    if(headsetSaved && xrGameProfileMode){
+        const QSignalBlocker useProfile(xrUseGameProfile);
+        xrUseGameProfile->setChecked(CoreSettingsGetBoolValue(
+            SettingsID::GUI_XR_UseGameProfile,RMGVRSettings::ProfileSection(active.MD5)));
+        updateVRProfileControls();
+    }
+    if(headsetSaved || (quick.revision && quick.revision!=questQuickSeen)){
+        // A confirmed headset save also becomes the desktop Cancel point.
+        if(initial || headsetSaved){
+            initialXrHudPlacement=quick.hudPlacement;
+            initialBackgroundPlacement=quick.backgroundPlacement;
+            initialBackgroundCopies=quick.copies;
+            initialBackgroundParallax=quick.parallax;
+            initialStereoWindow=quick.window;
+            initialStereoWindowDepth=quick.depth;
+            initialGameCameraLock=quick.camera;
+        }
+        if(importLive){
+            questQuickSeen=quick.revision;
+            const QSignalBlocker mode(xrMrMode),hide(xrMrHide);
+            xrMrMode->setCurrentIndex(quick.mr);
+            xrMrHide->setChecked(quick.hideBackdrop);
+            const QSignalBlocker hud(xrHudPlacementComboBox),bg(xrBackgroundPlacementComboBox);
+            xrHudPlacementComboBox->setCurrentIndex(quick.hudPlacement);
+            xrBackgroundPlacementComboBox->setCurrentIndex(quick.backgroundPlacement);
+            const QSignalBlocker copiesBlock(xrBackgroundCopiesSlider),parallaxBlock(xrBackgroundParallaxSlider);
+            xrBackgroundCopiesSlider->setValue(quick.copies);
+            xrBackgroundParallaxSlider->setValue(qRound(quick.parallax*100));
+            if(stereoWindowGroup){
+                const QSignalBlocker window(stereoWindowGroup),depth(stereoWindowDepth);
+                stereoWindowGroup->setChecked(quick.window);
+                stereoWindowDepth->setValue(std::lround(quick.depth*100.f));
+            }
+        }
+    }
+    const bool captureLayout=initial || headsetSaved;
+    if(headsetSaved && xrLayerRotationPreview){
+        XR::GetLiveHudRotation(initialHudRotation);
+        initialBackgroundRotation=XR::GetLiveBackgroundRotation();
+    }
+    if(!captureLayout && !importLive)return;
     const int liveCamera=XR::GetLiveGameCameraLock();
     if(initial)initialGameCameraLock=liveCamera;
     if(importLive){
@@ -2213,12 +2304,12 @@ void SettingsDialog::syncQuestSizing(bool initial){
         xrGameCameraLockComboBox->setCurrentIndex(cameraIndex >= 0 ? cameraIndex :
             std::clamp(liveCamera, 0, rmgxr::paper_tabletop::FixedCamera));
     }
-    if(!XR::GetQuestSizing(sizing)||sizing.revision==questSizingSeen)return;
-    if(initial){
+    if(!XR::GetQuestSizing(sizing)||(!captureLayout&&sizing.revision==questSizingSeen))return;
+    if(captureLayout){
      initialBackgroundEnabled=sizing.backgroundEnabled;
      initialBackgroundX=sizing.backgroundX;initialBackgroundY=sizing.backgroundY;initialBackgroundDistance=sizing.backgroundDistance;
     }
-    if(initial){initialWorldScale=sizing.world;initialWorldDepth=sizing.worldDepth;initialWorldYaw=sizing.yaw;initialWorldPitch=sizing.pitch;initialWorldRoll=sizing.roll;initialWorldX=sizing.worldX;initialWorldY=sizing.worldY;initialXrHudWidth=sizing.hud;initialBackgroundWidth=sizing.background;initialBackgroundHeight=sizing.height;
+    if(captureLayout){initialWorldScale=sizing.world;initialWorldDepth=sizing.worldDepth;initialWorldYaw=sizing.yaw;initialWorldPitch=sizing.pitch;initialWorldRoll=sizing.roll;initialWorldX=sizing.worldX;initialWorldY=sizing.worldY;initialXrHudWidth=sizing.hud;initialBackgroundWidth=sizing.background;initialBackgroundHeight=sizing.height;
         initialXrHudOffsetX=sizing.hudX;initialXrHudOffsetY=sizing.hudY;initialXrHudDistance=sizing.hudDistance;}
     if(!importLive)return;
     questSizingSeen=sizing.revision;
@@ -2245,7 +2336,7 @@ void SettingsDialog::syncQuestSizing(bool initial){
 
 void SettingsDialog::setupMixedReality(){
     xrMixedRealityPage=new QWidget(vrTab);auto*layout=new QVBoxLayout(xrMixedRealityPage);
-    auto*title=new QLabel(tr("Mixed Reality - Virtual Desktop (global)"),xrMixedRealityPage);layout->addWidget(title);
+    auto*title=new QLabel(tr("Mixed Reality - Virtual Desktop"),xrMixedRealityPage);layout->addWidget(title);
     xrMrMode=new QComboBox(xrMixedRealityPage);xrMrMode->setObjectName("xrMrMode");
     xrMrMode->addItems({tr("Off - normal VR"),tr("3D game world in your room - VD color key"),tr("Floating game screen in your room - VD color key")});
     initialMrMode=std::clamp(CoreSettingsGetIntValue(SettingsID::GUI_XR_MixedReality),0,2);xrMrMode->setCurrentIndex(initialMrMode);layout->addWidget(xrMrMode);
@@ -2253,7 +2344,7 @@ void SettingsDialog::setupMixedReality(){
     const int savedKey=CoreSettingsGetIntValue(SettingsID::GUI_XR_MRKeyRgb);
     initialMrKeyRgb=xrMrKeyRgb=savedKey>=0&&savedKey<=0xffffff?savedKey:0xff00ff;
     auto* colors=new QHBoxLayout;
-    colors->addWidget(new QLabel(tr("Passthrough key color"),xrMixedRealityPage));
+    colors->addWidget(new QLabel(tr("Passthrough key color (global)"),xrMixedRealityPage));
     auto* keyButton=new QPushButton(xrMixedRealityPage);
     keyButton->setObjectName("xrMrKeyColor");
     colors->addWidget(keyButton,1);
@@ -2261,11 +2352,12 @@ void SettingsDialog::setupMixedReality(){
     resetKey->setObjectName("xrMrResetKeyColor");
     colors->addWidget(resetKey);
     layout->addLayout(colors);
-    auto*help=new QLabel(tr("Enable VR Passthrough in Virtual Desktop and enter the same RGB values there. Matching colors in the game can also become transparent.\n\n3D mode uses the World and HUD settings. Floating-screen mode uses the HUD settings. Changes preview live. OK saves globally and Cancel restores your previous settings."),xrMixedRealityPage);
+    auto*help=new QLabel(tr("Enable VR Passthrough in Virtual Desktop and enter the same RGB values there. Matching colors in the game can also become transparent.\n\n3D mode uses the World and HUD settings. Floating-screen mode uses the HUD settings. Save to per-game settings keeps the mode and background visibility for this game. The passthrough color is shared across games."),xrMixedRealityPage);
     help->setWordWrap(true);layout->addWidget(help);layout->addStretch();
     const auto preview=[this]{
 #ifdef RMG_XR
-        XR::SetLiveMixedReality(xrMrMode->currentIndex(),xrMrHide->isChecked(),xrMrKeyRgb);
+        if(canPreviewVR())
+            XR::SetLiveMixedReality(xrMrMode->currentIndex(),xrMrHide->isChecked(),xrMrKeyRgb);
 #endif
     };
     connect(xrMrMode,qOverload<int>(&QComboBox::currentIndexChanged),this,preview);connect(xrMrHide,&QCheckBox::toggled,this,preview);
@@ -2316,7 +2408,7 @@ void SettingsDialog::setupDesktopDisplay(){
     controls->addWidget(new QuestBindingsWidget(controllers));
     addGuide(tr("Default game controls"),{{"Left stick","Move"},{"Right stick","N64 C buttons"},{"A / B or X","N64 A / N64 B"},{"Y","C-Up"},{"Left trigger / left grip","Z / L"},{"Right trigger or grip","R"},{"Left menu or right stick click","Start"}});
     addGuide(tr("Quick shortcuts"),{{"Double-click left stick","Toggle Analog / D-pad (stick centered)"},{"Hold left stick click for 1 second","Reset controls to the current camera (stick centered)"},{"Left stick click + move","Temporary D-pad"}});
-    addGuide(tr("Move and resize the scene"),{{"Hold both stick clicks","Enter editing mode"},{"Y while editing","Select All, World, HUD or Background"},{"One grip / both grips","Move the selected World or HUD / rotate and resize it with both hands"},{"Left stick / right stick up or down","Move left, right, up, down / move nearer or farther"},{"X while editing","Reset the selected layer to defaults"},{"A / B","Keep changes / undo this edit session"}});
+    addGuide(tr("Move and resize the scene"),{{"Hold both stick clicks","Enter editing mode"},{"Y while editing","Select All, World, HUD or Background"},{"Left trigger on All","Toggle linked resizing with both grips released"},{"One grip / both grips","Move the selection / rotate and resize it around the midpoint of your hands"},{"Left stick / right stick up or down","Move left, right, up, down / move nearer or farther"},{"X while editing","Reset the selected layer to defaults"},{"A / B","Keep changes / undo this edit session"}});
     auto*note=new QLabel(tr("Changes are live. Save to per-game settings keeps the scene layout for this game. Quest input needs an active OpenXR session; your gamepad remains available."),controllers);note->setWordWrap(true);controls->addWidget(note);vrPageLayout->addWidget(controllers);
     connect(xrQuestControllers,&QCheckBox::toggled,this,[](bool on){CoreXRInputSetEnabled(on);});
 #ifdef RMG_XR
@@ -2328,17 +2420,15 @@ void SettingsDialog::saveVRSettings(void)
 {
     if(auto*bindings=static_cast<QuestBindingsWidget*>(findChild<QGroupBox*>("xrQuestBindings")))bindings->Commit();
     CoreSettingsSetValue(SettingsID::GUI_XR_QuestControllers,xrQuestControllers->isChecked());
-    CoreSettingsSetValue(SettingsID::GUI_XR_MixedReality,xrMrMode->currentIndex());
-    CoreSettingsSetValue(SettingsID::GUI_XR_MRHideBackdrop,xrMrHide->isChecked());
     CoreSettingsSetValue(SettingsID::GUI_XR_MRKeyRgb,xrMrKeyRgb);
     CoreSettingsSetValue(SettingsID::GUI_XR_DesktopDisplay,xrDesktopDisplay->currentData().toInt());
     if(vrFixesWidget) vrFixesWidget->Save();
+    syncQuestSizing();
     if(xrGameProfileMode&&!xrUseGameProfile->isChecked()){
         CoreSettingsSetValue(SettingsID::GUI_XR_UseGameProfile,RMGVRSettings::ProfileSection(gameSection),false);
         return;
     }
 
-    syncQuestSizing();
     writeVRValues(xrGameProfileMode,xrModeChangedInDialog);
     if(xrGameProfileMode){
         const auto section=RMGVRSettings::ProfileSection(gameSection);
@@ -2360,6 +2450,8 @@ bool SettingsDialog::writeVRValues(bool toGame,bool saveMode){
         saved=ok&&saved;
     };
     set(SettingsID::GUI_XR_ResolutionScalePercent, xrResolutionScale->value());
+    set(SettingsID::GUI_XR_MixedReality,xrMrMode->currentIndex());
+    set(SettingsID::GUI_XR_MRHideBackdrop,xrMrHide->isChecked());
     set(SettingsID::GUI_XR_StereoWindow,stereoWindowGroup->isChecked()?1:0);set(SettingsID::GUI_XR_StereoWindowDepth,stereoWindowDepth->value()/100.f);
     set(SettingsID::GUI_XR_SbsImageSize,sbsSize->value()/100.f);set(SettingsID::GUI_XR_SbsDepth,sbsDepth->value()/100.f);set(SettingsID::GUI_XR_SbsConvergence,sbsConvergence->value()/100.f);
     set(SettingsID::GUI_XR_WorldScale,this->xrWorldSizeSlider->value()/200.f);
@@ -2397,6 +2489,12 @@ bool SettingsDialog::writeVRValues(bool toGame,bool saveMode){
         set(SettingsID::GUI_XR_HudYaw,hudRotation[0]);
         set(SettingsID::GUI_XR_HudPitch,hudRotation[1]);
         set(SettingsID::GUI_XR_HudRoll,hudRotation[2]);
+
+        const auto backgroundRotation = xrLayerRotationsReset && !xrLayerRotationPreview
+            ? std::array<float,3>{} : XR::GetLiveBackgroundRotation();
+        set(SettingsID::GUI_XR_BackgroundYaw,backgroundRotation[0]);
+        set(SettingsID::GUI_XR_BackgroundPitch,backgroundRotation[1]);
+        set(SettingsID::GUI_XR_BackgroundRoll,backgroundRotation[2]);
     }
 #endif
     set(SettingsID::GUI_XR_ScreenDistance, static_cast<float>(this->xrScreenDistanceDoubleSpinBox->value()));
@@ -2428,6 +2526,9 @@ bool SettingsDialog::saveCurrentVRToGame(){
         }
         // An explicit game save becomes the rollback point for the display mode too.
         initialXrMode=xrModeComboBox->currentIndex();
+        initialMrMode=xrMrMode->currentIndex();
+        initialMrHide=xrMrHide->isChecked();
+        XR::SetLiveMixedReality(initialMrMode,initialMrHide,xrMrKeyRgb);
         XR::SetLiveStereoStrength(xrStereoStrengthDoubleSpinBox->value());
         XR::SetLiveStereoConvergence(xrStereoConvergenceDoubleSpinBox->value());
 #endif
@@ -2468,6 +2569,8 @@ void SettingsDialog::updateVRProfileControls()
     const bool runningGame = isRunningVRProfileGame();
     const bool editable = independent || runningGame;
     xrGroupBox->setEnabled(editable);
+    xrMrMode->setEnabled(editable);
+    xrMrHide->setEnabled(editable);
     if(sbsGroup)sbsGroup->setEnabled(editable);
     if(stereoWindowGroup)stereoWindowGroup->setEnabled(editable);
     VRNumericControls::SyncEnabled(vrTab);
@@ -2484,12 +2587,13 @@ bool SettingsDialog::canPreviewVR(){
     return xrLiveTuningReady && (!xrGameProfileMode || isRunningVRProfileGame());
 }
 void SettingsDialog::ShowGameVRTab(void){
+#ifdef RMG_XR
+    if(xrHunterPanel)
+        xrHunterPanel->setGameScope(showGameSettings?currentGameHeader.Name:std::string{},
+                                    showGameSettings&&isRunningVRProfileGame());
+#endif
     if(!showGameSettings){ShowVRTab();return;}
     xrGameProfileMode=true;
-    if (rmgxr::paper_tabletop::Supported(currentGameHeader.CRC1, currentGameHeader.CRC2) &&
-        xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode) < 0)
-        xrGameCameraLockComboBox->insertItem(rmgxr::paper_tabletop::Mode,
-            tr("Paper Mario Tabletop"), rmgxr::paper_tabletop::Mode);
     if(auto*bindings=static_cast<QuestBindingsWidget*>(findChild<QGroupBox*>("xrQuestBindings")))bindings->SetGameScope(gameSection);
     xrProfileLabel->setText(tr("VR profile: %1").arg(QString::fromStdString(currentGameSettings.GoodName)));
     const bool ready=xrLiveTuningReady;xrLiveTuningReady=false;
@@ -2497,6 +2601,6 @@ void SettingsDialog::ShowGameVRTab(void){
     xrUseGameProfile->show();
     loadVRSettings();
     updateVRProfileControls();
-    xrLiveTuningReady=ready;questSizingSeen=0;syncQuestSizing();
+    xrLiveTuningReady=ready;questSizingSeen=questQuickSeen=0;syncQuestSizing();
     ShowVRTab();
 }

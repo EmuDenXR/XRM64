@@ -1,21 +1,27 @@
-# XRM64 0.2.0
+# XRM64 0.2.1
 
-## Smoother headset playback
+## Tabletop cameras
 
-Open **XRM64.exe** as usual. Asynchronous presentation is now on by default in **Native VR and mixed reality**. The emulator runs on its own clock while OpenXR receives the latest complete stereo pair. This helps prevent the game from slowing to half the headset refresh rate when the runtime falls behind.
+Open **VR Settings → World** and choose **Tabletop: Interactive Camera**. The camera holds the scene steady during movement and can pick a new view after a camera cut or when the action moves out of frame. Choose **All Still Camera** to keep the same position and angle throughout.
 
-In a Super Mario 64 test with Virtual Desktop at 90 Hz, the emulation clock averaged about 60 video interrupts per second. Games keep their original animation rates. Results vary by game, hardware and runtime.
+Tabletop is experimental. Some games provide enough information to stabilize only the viewing direction. Rapid turns can reveal gaps in *Virtual Pool 64* and *BattleTanx*. You may also see gaps along the water in *Pilotwings 64*. Switch to **Normal Camera** if the framing gets in the way.
 
-## Camera controls
+## Quest Touch controls
 
-- **Follow game camera (yaw only)** keeps left and right turns while filtering pitch and roll. Find it in **VR Settings → World**.
-- **Lock camera rotation** now handles more camera turns while following the player.
-- **Super Mario 64** has improved framing in steep views and during dialogue. Tabletop remains experimental.
+- Hold both stick clicks to enter scene editing. **All Linked** now moves and resizes the world, room-fixed HUD and backdrop together. Release both grips and tap the left trigger with **All** selected to switch to separate adjustments.
+- Squeeze the right trigger in the editor to open quick settings for mixed reality, display, camera, HUD and background. Use **X / Y** to switch tabs. Move up from the first row to save settings for the current game.
 
-## How to update
+## Paper Mario (US) and rendering fixes
 
-**Already on 0.1.2?** With automatic updates enabled in **Settings → Interface**, launch XRM64 and let the update finish before starting a game. Your saves, settings and custom Shader Hunter profiles stay in place.
+- Interactive Camera waits for room transitions and cinematic camera moves to settle. The sky follows the scene more closely through doorways.
+- Save separate layouts for exploration and combat. The Quest menu offers **Save Field Settings** or **Save Battle Settings** based on the current scene.
+- Improved dialogue placement, menu stability and backdrop visibility. Reduced flicker when breaking blocks.
+- Opening **Edit game VR profile** now limits Shader Hunter to the selected game.
 
-**New installation?** Download **XRM64-0.2.0-Windows-x64.zip**, extract the entire folder and run **XRM64.exe**. Games are not included.
+## Install or update
 
-[Quick Start](../QUICK-START.md)
+**Updating from 0.2.0?** Enable automatic updates in **Settings → Interface**, then start XRM64 and let it finish updating before launching a game. The updater preserves your saves, settings and custom Shader Hunter profiles.
+
+**New installation?** Download **XRM64-0.2.1-Windows-x64.zip** from the assets below, extract the whole folder and run **XRM64.exe**. Games and texture packs are not included.
+
+[Quick Start](../QUICK-START.md) · [Discord](https://discord.gg/z6cstvDZxF)

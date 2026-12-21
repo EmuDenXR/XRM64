@@ -1,17 +1,32 @@
 // Session/GL owner only. Pose locations use the same predicted display time
 // as the frame; UI persistence consumes a separate synchronized snapshot.
-void UpdateQuestSizing(XrTime time){
+void UpdateQuestSizing(XrTime time,bool battle=false){
  const auto&c=questActions.Raw();quest::ResizeInput i;
+ const bool quick=quickMenu.Active();
  if(questDpadToggle.Step(c,questActions.RightClickDown(),sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&CoreXRInputEnabled(),questResize.Target()!=0,time)){const bool dpad=questActions.ToggleDpad();LogInfo(std::string("1.11M QUEST-STICK mode=")+(dpad?"D-PAD":"ANALOG")+"; neutral double left-click");}
  if(questControlsReset.Step(c,questActions.RightClickDown(),sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&CoreXRInputEnabled(),questResize.Target()!=0,time)){XR::RequestControlsReset();LogInfo("1.11L QUEST-RESET neutral left stick click held1s; one request per release");}
- i.focused=!resizePanelFailed&&sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&c.active;
+ i.focused=!quick&&!resizePanelFailed&&sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED&&c.active;
+ i.leftTrigger=c.z;
  i.leftClick=c.dpad;i.rightClick=questActions.RightClickDown();i.a=c.a;i.b=c.b;i.x=c.x;i.y=c.cUp;i.leftGrip=c.l;i.rightGrip=c.rightGrip;i.time=time;i.cameraAxis=c.ry;i.horizontalAxis=c.lx;i.verticalAxis=c.ly;
  std::lock_guard<std::mutex>lock(g_questSizingMutex);
  const auto epoch=g_questSizingEpoch.load();
- if(epoch!=questSizingEpoch){questSizingEpoch=epoch;questResize.Reset();questHudGrab.Reset();questBackgroundGrab.Reset();}
- quest::ResizeSizes sizes{g_liveWorldScale.load(),g_liveHudWidth.load(),g_liveBackgroundWidth.load(),g_liveBackgroundHeight.load(),g_liveWorldDepth.load(),g_liveWorldX.load(),g_liveWorldY.load(),g_liveWorldYaw.load(),g_liveWorldPitch.load(),g_liveWorldRoll.load(),g_liveHudOffsetX.load(),g_liveHudOffsetY.load(),g_liveHudDistance.load(),g_liveHudRotation[0],g_liveHudRotation[1],g_liveHudRotation[2]};
- sizes.backgroundControls={g_liveBackgroundX.load(),g_liveBackgroundY.load(),g_liveBackgroundDistance.load(),g_liveBackgroundEnabled.load()!=0,
-                           g_liveBackgroundRotation[0],g_liveBackgroundRotation[1],g_liveBackgroundRotation[2]};
+ auto sizes=QuestFieldSizesLocked();
+ const auto options=SceneOptions();
+ const bool roomHud=options.hudPlacement==1 && directPaperMarioTabletop && !directStereoWindow && NativeCameraRequested();
+ const float units=battle?NativeUnitsPerMeter():100.f;
+ const bool switched=paperBattle.Select(battle,sizes,roomHud,units);
+ if(switched||epoch!=questSizingEpoch){
+  questSizingEpoch=epoch;
+  if(!quick)questResize.Reset();
+  questLinkedGrab.Reset();questWorldGrab={};questHudGrab.Reset();questBackgroundGrab.Reset();
+ }
+ if(battle)sizes=paperBattle.stage;
+ if(switched && quick){
+  quickMenu.Open(options,sizes,battle);
+  quickHadOverrides=paperBattle.hasOptions;
+  quickHadLayout=paperBattle.edited;
+  quickPosePending=false;
+ }
  const auto before=questResize.Target();
  const bool gripping=i.leftGrip>=.65f||i.rightGrip>=.65f;
  std::array<XrPosef,2> hands{};std::array<bool,2> valid{};
@@ -25,7 +40,13 @@ void UpdateQuestSizing(XrTime time){
  }
  questHandsTracked=i.tracked;
  if(before&&gripping)i.cameraAxis=i.horizontalAxis=i.verticalAxis=0;
- bool changed=questResize.Step(i,sizes);
+ const auto previous=sizes;
+ const bool wasLinked=questResize.Linked();
+ bool changed=!quick&&questResize.Step(i,sizes);
+ if(quickPosePending){
+  quickPosePending=false;
+  if(battle==quickMenu.Battle()){sizes=quickMenu.Layout();changed=true;}
+ }
  const int target=questResize.Target();
  const bool canGrab=i.focused&&!i.x&&!questResize.GripLocked();
  const auto locateHead=[&](XrPosef& anchor){
@@ -36,15 +57,31 @@ void UpdateQuestSizing(XrTime time){
   anchor=head.pose;
   return true;
  };
- changed=questWorldGrab.Step(canGrab&&nativeAnchorValid?target:0,i.leftGrip,i.rightGrip,valid,hands,nativeAnchor,sizes,time)||changed;
- if(canGrab&&(target==2||target==4)&&gripping){
-  const bool roomFixed=g_liveHudPlacement.load()==1&&nativeAnchorValid;
+ const bool linked=canGrab&&questResize.Linked()&&!quick;
+ if(linked&&gripping){
+  const bool fixedHud=options.hudPlacement==1;
+  const bool fixedBackground=options.backgroundPlacement==1||!previous.backgroundControls.enabled;
+  XrPosef head{};
+  if(nativeAnchorValid&&((fixedHud&&fixedBackground)||locateHead(head))){
+   changed=questLinkedGrab.Step(questResize,i,valid,hands,nativeAnchor,head,
+                                   fixedHud,fixedBackground,previous,sizes,directStereoWindow);
+  }else{
+   questLinkedGrab.Reset();questResize.EndDrag();
+   sizes=previous;changed=false;
+  }
+ }else questLinkedGrab.Reset();
+ if(!before&&target)RememberCalibration(battle);
+ if(before&&!target&&i.b&&changed&&!quick)RestoreCalibration(battle);
+ if(linked&&changed&&directPaperMarioSupported)LinkPaperLayers(previous,sizes,battle);
+ changed=questWorldGrab.Step(canGrab&&!linked&&nativeAnchorValid?target:0,i.leftGrip,i.rightGrip,valid,hands,nativeAnchor,sizes,time)||changed;
+ if(canGrab&&!linked&&(target==2||target==4)&&gripping){
+  const bool roomFixed=options.hudPlacement==1&&nativeAnchorValid;
   XrPosef anchor=nativeAnchor;
   const bool anchorValid=roomFixed||locateHead(anchor);
   changed=questHudGrab.Step(i,anchorValid,roomFixed,anchor,valid,hands,sizes,target==4)||changed;
  }else questHudGrab.Reset();
- if(canGrab&&(target==3||target==4)&&gripping){
-  const bool fixed=g_liveBackgroundPlacement.load()==1&&nativeAnchorValid;
+ if(canGrab&&!linked&&(target==3||target==4)&&gripping){
+  const bool fixed=options.backgroundPlacement==1&&nativeAnchorValid;
   XrPosef anchor=nativeAnchor;
   const bool anchorValid=fixed||locateHead(anchor);
   auto& background=sizes.backgroundControls;
@@ -57,22 +94,31 @@ void UpdateQuestSizing(XrTime time){
    changed=true;
   }
  }else questBackgroundGrab.Reset();
+ if(!target)quickMenu.Cancel(); // Disarm the trigger between editor sessions.
  questActions.SetEditing(target!=0);
- if(changed){
-  g_liveWorldScale.store(sizes.world);g_liveHudWidth.store(sizes.hud);g_liveBackgroundWidth.store(sizes.background);g_liveBackgroundHeight.store(sizes.height);g_liveWorldDepth.store(sizes.worldDepth);g_liveWorldX.store(sizes.worldX);g_liveWorldY.store(sizes.worldY);g_liveWorldYaw=sizes.yaw;g_liveWorldPitch=sizes.pitch;g_liveWorldRoll=sizes.roll;
-  g_liveHudOffsetX.store(sizes.hudX);g_liveHudOffsetY.store(sizes.hudY);g_liveHudDistance.store(sizes.hudDistance);
-  const auto& background=sizes.backgroundControls;
-  g_liveBackgroundX.store(background.x);g_liveBackgroundY.store(background.y);g_liveBackgroundDistance.store(background.distance);
-  g_liveBackgroundEnabled.store(background.enabled);
-  g_liveBackgroundRotation={background.yaw,background.pitch,background.roll};
-  g_liveHudRotation={sizes.hudYaw,sizes.hudPitch,sizes.hudRoll};
+ // Keep the settings dialog and per-game save on the exploration layout.
+ // All draws and the sizing panel share the selected pose for this frame.
+ if(battle){
+  paperBattle.Update(sizes,before,target,changed,i,roomHud,units);
+  if(!quick&&questResize.Confirmed()){
+   paperBattle.Keep(sizes);
+   QueuePaperBattleSave(gameProfileSection,sizes);
+  }
  }
- directHudRotation=g_liveHudRotation;
- directBackgroundRotation=g_liveBackgroundRotation;
- if(changed||target!=0||before){
-  const auto& background=sizes.backgroundControls;
-  g_questSizing={sizes.world,sizes.hud,sizes.background,sizes.height,++questSizingRevision,target,questResize.Dragging(),sizes.worldDepth,sizes.worldX,sizes.worldY,sizes.yaw,sizes.pitch,sizes.roll,sizes.hudX,sizes.hudY,sizes.hudDistance,
-                background.x,background.y,background.distance,background.enabled};}
+ directSizing=sizes;
+ if(switched||(directPaperMarioTabletop&&before&&!target)){
+  LogInfo(std::string("Paper Mario Tabletop layout=")+(battle?"battle":"field")+
+          " world="+std::to_string(sizes.world)+" hud="+std::to_string(sizes.hud)+
+          " bg="+std::to_string(sizes.background)+" x="+std::to_string(sizes.worldX)+
+          " y="+std::to_string(sizes.worldY)+" depth="+std::to_string(sizes.worldDepth));
+ }
+ if(!battle&&changed)StoreFieldLayoutLocked(sizes);
+ directHudRotation={sizes.hudYaw,sizes.hudPitch,sizes.hudRoll};
+ const auto& rotation=sizes.backgroundControls;
+ directBackgroundRotation={rotation.yaw,rotation.pitch,rotation.roll};
+ if(!battle&&(changed||target!=0||before||switched))PublishFieldLayoutLocked(sizes,target);
+ if(target==4&&(before!=target||wasLinked!=questResize.Linked()))
+  LogInfo(questResize.Linked()?"QUEST-GRAB ALL linked":"QUEST-GRAB ALL separate");
  if(before!=target)LogInfo("QUEST-GRAB target="+std::to_string(target)+" (0=play,1=world,2=HUD,3=background,4=all default)");
 }
 #include "QuestResizePanel.inl"

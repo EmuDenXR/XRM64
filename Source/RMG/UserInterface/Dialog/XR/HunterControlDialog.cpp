@@ -198,7 +198,7 @@ HunterControlDialog::HunterControlDialog(QWidget* parent,bool embed)
     captureTraceButton = new QPushButton(tr("Capture draw trace"), controlGroup);
     captureTraceButton->setToolTip(tr("Capture up to 8192 drawer observations / 4 MiB. Skip up to 120 display-only frames to find original draws. No textures or RAM are saved. Resume emulation to capture a paused scene. Output: RMG-XR/RenderTraces in the user data folder."));
     connect(captureTraceButton, &QPushButton::clicked, this, [this]{sendCommand(RMGXR_HUNTER_COMMAND_CAPTURE_TRACE);});
-    auto* panicResetButton = new QPushButton(tr("Restore normal view"), controlGroup);
+    panicResetButton = new QPushButton(tr("Restore normal view"), controlGroup);
     panicResetButton->setToolTip(tr("Turn off preview and the game profile, and clear current rules. The saved profile file is kept; reload it to restore saved rules."));
     panicResetButton->setStyleSheet(QStringLiteral("QPushButton { color: white; background: #b22222; font-weight: bold; padding: 4px 10px; }"));
 
@@ -372,6 +372,25 @@ HunterControlDialog::~HunterControlDialog()
     clearApi();
 }
 
+void HunterControlDialog::setGameScope(const std::string& romTitle, bool running)
+{
+    profileEditor->setGameScope(romTitle);
+    if (!running) showOfflineProfile();
+}
+
+void HunterControlDialog::showOfflineProfile()
+{
+    // A library edit must never send preview/reset commands to another ROM.
+    offlineProfile = true;
+    refreshTimer.stop();
+    profileEditor->deactivate();
+    tabs->setCurrentWidget(profileEditor);
+    tabs->setTabEnabled(0, false);
+    captureTraceButton->hide();
+    panicResetButton->hide();
+    setConnectionStatus(tr("Start this game to inspect live draws and preview changes."));
+}
+
 bool HunterControlDialog::confirmDiscardEdits()
 {
     if(!profileEditor->hasAnyUnsavedEdits())return true;
@@ -397,7 +416,9 @@ void HunterControlDialog::closeEvent(QCloseEvent* event)
 void HunterControlDialog::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    profileEditor->ensureLoaded();
     refreshFromPlugin();
+    if(offlineProfile)return;
     profileEditor->followRunningGame();syncDocumentControls();
     refreshTimer.start();
     sendCommand(RMGXR_HUNTER_COMMAND_FREEZE_LIST,freezeCheckBox->isChecked());
@@ -406,7 +427,7 @@ void HunterControlDialog::showEvent(QShowEvent* event)
 void HunterControlDialog::hideEvent(QHideEvent* event)
 {
     refreshTimer.stop();
-    if(embedded)stopPreview();
+    if(embedded&&!offlineProfile)stopPreview();
     QWidget::hideEvent(event);
 }
 
@@ -494,7 +515,7 @@ void HunterControlDialog::setConnectionStatus(const QString& text, bool error)
 
 bool HunterControlDialog::sendCommand(std::uint32_t command, std::uint64_t value)
 {
-    return resolveApi() && commandFn != nullptr && commandFn(command, value) != 0;
+    return !offlineProfile && resolveApi() && commandFn != nullptr && commandFn(command, value) != 0;
 }
 
 bool HunterControlDialog::requestSourceCapture(unsigned frames)
@@ -514,9 +535,10 @@ bool HunterControlDialog::sendFloatCommand(std::uint32_t command, float value)
 
 void HunterControlDialog::refreshFromPlugin()
 {
-    if (!isVisible())
+    if (!isVisible() || offlineProfile)
         return;
     if (!resolveApi()) {
+        if(profileEditor->scoped()){showOfflineProfile();return;}
         setConnectionStatus(tr("Hunter API is unavailable. Loaded video plugin: %1").arg(currentPluginDescription()), true);
         sessionLabel->setText(tr("Start a game to inspect live draws. Saved profiles can be edited in Game profiles."));
         profileEditor->deactivate();profileEditor->selection(0,0,{});profileCheckBox->setEnabled(false);
@@ -532,6 +554,11 @@ void HunterControlDialog::refreshFromPlugin()
         return;
     }
 
+    if (profileEditor->scoped() &&
+        (!state.sessionActive || !profileEditor->acceptsProfile(QString::fromUtf8(state.profilePath)))) {
+        showOfflineProfile();
+        return;
+    }
     if (std::strcmp(lastState.gameName,state.gameName)!=0) {
         resetSelectionPreview();
         pendingPreview=-1;

@@ -27,6 +27,7 @@ void CoreXRInputSetEnabled(bool on){questEnabled=on;}
 #include <RMG-Core/PaperMarioTabletop.hpp>
 #include "3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRCameraModes.h"
 #include "XR/OpenXRContext.hpp"
+#include "XR/QuestQuickSettings.hpp"
 #include "UserInterface/Widget/VRFixesWidget.hpp"
 #include "UserInterface/Widget/KeybindButton.hpp"
 using namespace UserInterface::Widget;
@@ -43,6 +44,8 @@ bool CoreSettingsSetValue(SettingsID id,bool v){values[id]=float(v);return true;
 std::map<std::pair<std::string,SettingsID>,float> profiles;
 bool CoreSettingsKeyExists(std::string section, std::string key)
 {
+    if(key=="MixedReality")return profiles.count({section, SettingsID::GUI_XR_MixedReality})!=0;
+    if(key=="MRHideBackdrop")return profiles.count({section, SettingsID::GUI_XR_MRHideBackdrop})!=0;
     assert(key == RMGVRSettings::ResolutionScaleKey);
     return profiles.count({section, SettingsID::GUI_XR_ResolutionScalePercent}) != 0;
 }
@@ -64,6 +67,11 @@ void GetLiveStereoWindow(bool& on,float& depth){on=stereoWindow;depth=stereoWind
 int controlsResets=0;void RequestControlsReset(){++controlsResets;}
 int cameraLock=0;void SetLiveGameCameraLock(int mode){cameraLock=mode;}int GetLiveGameCameraLock(){return cameraLock;}
 int mrMode=0,mrKeyRgb=0xff00ff;bool mrHide=true;void SetLiveMixedReality(int mode,bool hide,int key){mrMode=mode;mrHide=hide;mrKeyRgb=key;}
+quest::QuickSettings quick;
+quest::QuickSettings quest::LiveQuickSettings(){
+    if(quick.revision)return quick;
+    return {mrMode,mrHide,cameraLock,stereoWindow,stereoWindowDepth,1,1};
+}
 QuestSizing sizing;bool sizingActive=false;bool GetQuestSizing(QuestSizing&out){out=sizing;return sizingActive;}
 std::array<float,3> hudRotation{};bool hudRotationReady=false;
 bool GetLiveHudRotation(std::array<float,3>& out){if(!hudRotationReady)return false;out=hudRotation;return true;}
@@ -88,6 +96,9 @@ void SetLiveStereoConvergence(float){}
 }
 class HunterControlDialog : public QWidget {
 public:
+ std::string scopedTitle;
+ bool scopedRunning=false;
+ void setGameScope(const std::string& title,bool running){scopedTitle=title;scopedRunning=running;}
  HunterControlDialog(QWidget* parent,bool embedded):QWidget(parent){assert(embedded);setObjectName("hunterFixture");}
 };
 class SettingsDialog : public QDialog, public Ui::SettingsDialog {
@@ -97,7 +108,7 @@ class SettingsDialog : public QDialog, public Ui::SettingsDialog {
  bool xrLayerRotationsReset=false,xrLayerRotationPreview=false;
  std::array<float, 3> initialHudRotation{}, initialBackgroundRotation{};
  void resetVrSceneLayers();
- std::uint64_t questSizingSeen=0;void syncQuestSizing(bool initial=false);
+ std::uint64_t questSizingSeen=0,questQuickSeen=0,questQuickSavedSeen=0;void syncQuestSizing(bool initial=false);
  VRFixesWidget* vrFixesWidget=nullptr;
  QPushButton* xrSaveToGame=nullptr;
  QCheckBox* xrUseGameProfile=nullptr;
@@ -657,7 +668,7 @@ int main(int argc,char**argv){
   {
    SettingsDialog d;
    const int row=d.xrGameCameraLockComboBox->findData(rmgxr::camera_lock::FollowYaw);
-   assert(row==3);
+   assert(row==5);
    d.xrGameCameraLockComboBox->setCurrentIndex(row);
    assert(XR::cameraLock==4);
    d.saveVRSettings();
@@ -668,36 +679,101 @@ int main(int argc,char**argv){
    assert(d.xrGameCameraLockComboBox->currentData().toInt()==4);
    assert(d.xrGameCameraLockComboBox->currentText()=="Follow game camera (yaw only)");
    d.gameSection=paperMd5;
+   d.setupHunterFixture(new QTabWidget(&d));
+   assert(d.xrHunterPanel->scopedTitle.empty());
+   d.currentGameHeader.Name="PAPER MARIO";
    d.currentGameHeader.CRC1=0x65eee53a;
    d.currentGameHeader.CRC2=0xed7d733c;
    d.ShowGameVRTab();
+   assert(d.xrHunterPanel->scopedTitle=="PAPER MARIO"&&d.xrHunterPanel->scopedRunning==d.isRunningVRProfileGame());
    assert(d.xrGameCameraLockComboBox->currentData().toInt()==4);
-   assert(d.xrGameCameraLockComboBox->currentIndex()==4);
+   assert(d.xrGameCameraLockComboBox->currentText()=="Follow game camera (yaw only)");
   }
   values=globals;
   const auto profile=RMGVRSettings::ProfileSection(paperMd5);
   const auto oldBattle=profile+"-Battle";
   CoreSettingsSetValue(SettingsID::GUI_XR_GameProfileSaved,oldBattle,true);
   CoreSettingsSetValue(SettingsID::GUI_XR_WorldYaw,oldBattle,-45.f);
+  // The order shown on desktop and Quest differs from the stored camera IDs.
+  const auto checkGeneric=[](SettingsDialog& d){
+   auto* cameras=d.xrGameCameraLockComboBox;
+   constexpr int ids[]={0,1,2,5,3,4};
+   assert(cameras->count()==6);
+   for(int i=0;i<6;++i)assert(cameras->itemData(i).toInt()==ids[i]);
+   assert(cameras->itemText(3).contains("Experimental"));
+   assert(cameras->itemText(4)=="Tabletop: All Still Camera");
+   for(int row:{3,4})assert(!cameras->itemData(row,Qt::ToolTipRole).toString().isEmpty());
+   const auto* help=d.findChild<QLabel*>("xrTabletopCameraHelp");
+   assert(help&&help->wordWrap()&&help->text().contains("scene change")&&help->text().contains("across rooms"));
+   assert(!help->text().contains("Mario"));
+  };
+  const auto priorLive=XR::cameraLock;
   {
    SettingsDialog d;
-   assert(d.xrGameCameraLockComboBox->count()==4); // Global settings.
-   assert(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode)<0);
-   d.ShowGameVRTab();
-   assert(d.xrGameCameraLockComboBox->count()==4); // Other game.
-   assert(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode)<0);
+   checkGeneric(d);
+   assert(d.xrWorldSizeSlider->toolTip().contains("linked layer"));
+   auto* cameras=d.xrGameCameraLockComboBox;
+   for(int id:{5,3,0}){
+    d.stereoWindowGroup->setChecked(true);
+    const int row=cameras->findData(id);
+    cameras->setCurrentIndex(row);
+    assert(XR::cameraLock==id&&XR::stereoWindow);
+    cameras->activated(row);
+    assert(!XR::stereoWindow&&!d.stereoWindowGroup->isChecked());
+    d.stereoWindowGroup->setChecked(true);
+    cameras->activated(row);
+    assert(!XR::stereoWindow);
+   }
+   cameras->setCurrentIndex(cameras->findData(5));
+   d.stereoWindowGroup->setChecked(true);
+   d.saveVRSettings();
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock)==5);
   }
+  const auto genericProfile=RMGVRSettings::ProfileSection("generic-tabletop");
+  {
+   SettingsDialog d;
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==5&&d.stereoWindowGroup->isChecked());
+   d.gameSection="generic-tabletop";
+   d.ShowGameVRTab();
+   checkGeneric(d);
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==5);
+   d.xrUseGameProfile->setChecked(true);
+   const int fixed=d.xrGameCameraLockComboBox->findData(3);
+   d.xrGameCameraLockComboBox->setCurrentIndex(fixed);
+   d.xrGameCameraLockComboBox->activated(fixed);
+   assert(d.saveCurrentVRToGame());
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock,genericProfile)==3);
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_StereoWindow,genericProfile)==0);
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock)==5);
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_StereoWindow)==1);
+  }
+  {
+   SettingsDialog d;
+   d.gameSection="generic-tabletop";
+   d.ShowGameVRTab();
+   checkGeneric(d);
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==3&&!d.stereoWindowGroup->isChecked());
+   d.xrGameCameraLockComboBox->setCurrentIndex(d.xrGameCameraLockComboBox->findData(5));
+   assert(d.saveCurrentVRToGame());
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock,genericProfile)==5);
+  }
+  values=globals;
+  XR::cameraLock=priorLive;
   {
    SettingsDialog d;
    d.gameSection=paperMd5;
    d.currentGameHeader.CRC1=0x65eee53a;
    d.currentGameHeader.CRC2=0xed7d733c;
    d.ShowGameVRTab();
-   assert(d.xrGameCameraLockComboBox->count()==5);
-   assert(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode)==3);
-   assert(d.xrGameCameraLockComboBox->findData(rmgxr::camera_lock::FollowYaw)==4);
+   assert(d.xrGameCameraLockComboBox->count()==6);
+   const int fixedRow=d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Mode);
+   const int interactiveRow=d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Hybrid);
+   assert(fixedRow==4&&interactiveRow==3&&d.xrGameCameraLockComboBox->findData(rmgxr::camera_lock::FollowYaw)==5);
+   const auto* help=d.findChild<QLabel*>("xrTabletopCameraHelp");
+   assert(help&&help->wordWrap()&&help->text().contains("each room")&&help->text().contains("across rooms"));
+   for(int row:{fixedRow,interactiveRow})assert(!d.xrGameCameraLockComboBox->itemData(row,Qt::ToolTipRole).toString().isEmpty());
    d.xrUseGameProfile->setChecked(true);
-   d.xrGameCameraLockComboBox->setCurrentIndex(rmgxr::paper_tabletop::Mode);
+   d.xrGameCameraLockComboBox->setCurrentIndex(fixedRow);
    d.xrWorldYawSlider->setValue(23);
    assert(d.saveCurrentVRToGame());
    assert(CoreSettingsGetFloatValue(SettingsID::GUI_XR_WorldYaw,profile)==23.f);
@@ -712,13 +788,28 @@ int main(int argc,char**argv){
    d.currentGameHeader.CRC1=0x65eee53a;
    d.currentGameHeader.CRC2=0xed7d733c;
    d.ShowGameVRTab();
-   assert(d.xrGameCameraLockComboBox->currentIndex()==rmgxr::paper_tabletop::Mode);
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==3);
+   assert(d.xrGameCameraLockComboBox->currentText()=="Tabletop: All Still Camera");
+   assert(d.xrWorldYawSlider->value()==23);
+   d.xrGameCameraLockComboBox->setCurrentIndex(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Hybrid));
+   assert(d.saveCurrentVRToGame());
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock,profile)==5);
+   assert(CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock)==0);
+  }
+  {
+   SettingsDialog d;
+   d.gameSection=paperMd5;
+   d.currentGameHeader.CRC1=0x65eee53a;
+   d.currentGameHeader.CRC2=0xed7d733c;
+   d.ShowGameVRTab();
+   assert(d.xrGameCameraLockComboBox->currentText()=="Tabletop: Interactive Camera (Recommended)");
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==5);
    assert(d.xrWorldYawSlider->value()==23);
   }
   profiles=before;
   values=globals;
  }
- std::cout<<"Paper Mario Tabletop Qt PASS: game-only option, independent save and reload.\n";
+ std::cout<<"Paper Mario Tabletop Qt PASS: fixed and hybrid modes, independent save and reload.\n";
  std::cout<<"Quest sizing Qt PASS: current runtime sizes synchronize without feedback/writes, initial rollback, explicit per-game save, globals and foreign profiles isolated.\n";
  {const auto priorMD5=activeMD5;activeMD5="inherited-camera";
   const int oldMr=CoreSettingsGetIntValue(SettingsID::GUI_XR_MixedReality),oldLock=CoreSettingsGetIntValue(SettingsID::GUI_XR_GameCameraLock);romOpen=true;XR::sizingActive=false;CoreSettingsSetValue(SettingsID::GUI_XR_GameCameraLock,0);XR::SetLiveGameCameraLock(2);
@@ -784,6 +875,54 @@ int main(int argc,char**argv){
  }
  {SettingsDialog d;assert(d.xrMrMode->currentIndex()==1&&d.xrMrHide->isChecked()&&d.xrMrKeyRgb==0x2266aa);d.xrMrMode->setCurrentIndex(2);assert(XR::mrMode==2);d.findChild<QPushButton*>("xrMrResetKeyColor")->click();assert(XR::mrKeyRgb==0xff00ff);}
  assert(XR::mrMode==1&&XR::mrHide&&XR::mrKeyRgb==0x2266aa);values[SettingsID::GUI_XR_MixedReality]=0;
+ {
+  // Existing profiles inherit the global MR options until explicitly saved.
+  const auto oldValues=values;
+  const auto oldProfiles=profiles;
+  const auto oldId=activeMD5;
+  const bool oldOpen=romOpen;
+  activeMD5="1000000000000000000000000000000F";
+  romOpen=true;
+  const auto profile=RMGVRSettings::ProfileSection(activeMD5);
+  using Id=SettingsID;
+  CoreSettingsSetValue(Id::GUI_XR_MixedReality,2);
+  CoreSettingsSetValue(Id::GUI_XR_MRHideBackdrop,true);
+  CoreSettingsSetValue(Id::GUI_XR_UseGameProfile,profile,true);
+  assert(RMGVRSettings::MixedReality(profile)==2&&RMGVRSettings::HideBackdrop(profile));
+  {
+   SettingsDialog d;
+   d.gameSection=activeMD5;
+   d.ShowGameVRTab();
+   assert(d.xrMrMode->currentIndex()==2&&d.xrMrHide->isChecked());
+   d.xrMrMode->setCurrentIndex(0);
+   d.xrMrHide->setChecked(false);
+   assert(d.saveCurrentVRToGame());
+   assert(RMGVRSettings::MixedReality(profile)==0&&!RMGVRSettings::HideBackdrop(profile));
+   assert(RMGVRSettings::MixedReality({})==2&&RMGVRSettings::HideBackdrop({}));
+  }
+  // A successful headset save updates the open game editor and its Cancel point.
+  CoreSettingsSetValue(Id::GUI_XR_UseGameProfile,profile,false);
+  {
+   SettingsDialog d;
+   d.gameSection=activeMD5;
+   d.ShowGameVRTab();
+   assert(!d.xrUseGameProfile->isChecked());
+   CoreSettingsSetValue(Id::GUI_XR_UseGameProfile,profile,true);
+   XR::quick={0,false,1,true,1.3f,0,1,2,1};
+   XR::cameraLock=1;
+   d.syncQuestSizing();
+   assert(d.xrUseGameProfile->isChecked()&&d.xrMrMode->currentIndex()==0&&!d.xrMrHide->isChecked());
+   d.xrMrMode->setCurrentIndex(2);
+  }
+  assert(XR::mrMode==0&&!XR::mrHide&&XR::cameraLock==1);
+  {
+   SettingsDialog global;
+   global.syncQuestSizing(true);
+   assert(global.xrMrMode->currentIndex()==2&&global.xrMrHide->isChecked());
+  }
+  XR::quick={};activeMD5=oldId;romOpen=oldOpen;
+  values=oldValues;profiles=oldProfiles;
+ }
  std::cout<<"MR settings Qt PASS: three global modes, live world/screen selection, background toggle, explicit save/reload, Cancel restores.\n";
  {
   const bool wasOpen=romOpen;romOpen=true;XR::activeMode=7;
@@ -892,6 +1031,23 @@ int main(int argc,char**argv){
   }
   d.ShowVRTab();d.resize(940,760);d.show();app.processEvents();assert(d.grab().save("Tests/XR/results/vr-settings-1.23H.png"));tabs->setCurrentIndex(1);app.processEvents();assert(d.grab().save("Tests/XR/results/vr-controllers-1.23H.png"));tabs->setCurrentIndex(0);scene->setCurrentIndex(2);app.processEvents();assert(d.grab().save("Tests/XR/results/vr-background-1.23H.png"));
   d.resize(680,560);app.processEvents();assert(d.grab().save("Tests/XR/results/vr-compact-1.23H.png"));assert(values==priorValues&&profiles==priorProfiles);
+  d.gameSection="A722F8161FF489943191330BF8416496";
+  d.currentGameHeader.CRC1=0x65eee53a;
+  d.currentGameHeader.CRC2=0xed7d733c;
+  d.currentGameSettings.GoodName="Paper Mario (U) [!]";
+  d.ShowGameVRTab();
+  d.xrUseGameProfile->setChecked(true);
+  d.xrModeComboBox->setCurrentIndex(2);
+  d.xrGameCameraLockComboBox->setCurrentIndex(d.xrGameCameraLockComboBox->findData(rmgxr::paper_tabletop::Hybrid));
+  for(auto* button:d.vrTab->findChildren<QPushButton*>())
+   if(button->isCheckable()&&button->text()=="World")button->click();
+  tabs->setCurrentIndex(0);scene->setCurrentIndex(0);d.resize(940,760);app.processEvents();
+  auto* cameraHelp=d.findChild<QLabel*>("xrTabletopCameraHelp");
+  assert(cameraHelp->isVisible());
+  for(auto* scroll:d.findChildren<QScrollArea*>())
+   if(scroll->isAncestorOf(cameraHelp))scroll->ensureWidgetVisible(cameraHelp);
+  app.processEvents();
+  assert(d.grab().save("Tests/XR/results/vr-paper-tabletop.png"));
   std::cout<<"VR presentation Qt PASS: stable8mode IDs, experimental modes hidden without toggle, saved IDs retained, no settings writes, original profile/enable ownership,3scene tabs/controllers page, four screenshots\n";
  }
  std::cout<<"VR Qt fixture PASS: production UI/tab ownership, slider auto-connections and units, live XR calls without save, persistence/reload, defaults and destructor rollback; actual menu-open pause/resume behavior on both entry paths; screenshot saved.\n";

@@ -48,13 +48,7 @@ bool FillDirectTitleBackdrop(){
 }
 #include "DirectSourceSurround.inl"
 bool PlaceDirectHud(XrCompositionLayerQuad&hud){
-    if(directHudLastStartup){
-        hud.space=viewSpace;
-        hud.pose={{0,0,0,1},{0,0,-2.5f}};
-        hud.size={2.f,1.5f};
-        return true;
-    }
-    if(directDialogueValid&&!directMenuActive&&NativeCameraRequested()){
+    if(!directHudLastStartup&&directDialogueValid&&!directMenuActive&&NativeCameraRequested()){
         XrPosef head{};
         hud.space=localSpace;
         return rmgxr::projection::HeadPose(directViewsValid?directViews:directLastViews,head)&&
@@ -62,10 +56,15 @@ bool PlaceDirectHud(XrCompositionLayerQuad&hud){
                 directDialogueSpeaker,directDialogueTail,directDialogueWidthToDistance,
                 head.position,hud.pose,hud.size);
     }
-    const int placement=g_liveHudPlacement.load(std::memory_order_relaxed);
-    const float width=g_liveHudWidth.load(std::memory_order_relaxed),distance=g_liveHudDistance.load(std::memory_order_relaxed);
-    const float offsetX=g_liveHudOffsetX.load(std::memory_order_relaxed),offsetY=g_liveHudOffsetY.load(std::memory_order_relaxed);
-    const auto rotation=rmgxr::projection::WorldRotation(directHudRotation[0],directHudRotation[1],directHudRotation[2]);
+    const int placement=directOptions.hudPlacement;
+    // Startup cards need a readable, centered frame even for tiny tabletop
+    // presets. Center them in the selected space, not always on the headset.
+    const float width=directHudLastStartup?2.f:directSizing.hud;
+    const float distance=directHudLastStartup?2.5f:directSizing.hudDistance;
+    const float offsetX=directHudLastStartup?0.f:directSizing.hudX;
+    const float offsetY=directHudLastStartup?0.f:directSizing.hudY;
+    const auto rotation=directHudLastStartup?XrQuaternionf{0,0,0,1}:
+        rmgxr::projection::WorldRotation(directHudRotation[0],directHudRotation[1],directHudRotation[2]);
     hud.size={width,width*.75f};hud.space=viewSpace;hud.pose={rotation,{offsetX,offsetY,-distance}};
     if(placement==1&&NativeCameraRequested()){
         if(!nativeAnchorValid)return false;
@@ -86,6 +85,11 @@ void ResetDirectPresentation(){
     directPresentationMode=-1;directMenuQuery=nullptr;directMenuActive=directMenuCopied=directHudLastMenu=false;
     directHudRotation={};
     directPaperDialogueQuery=nullptr;
+    directPaperBattleQuery=nullptr;
+    directPaperSkySetter=nullptr;
+    paperSkyCalibrated=false;speechRatios={};entryCalibration={};
+    paperBattle.active=false;
+    directBattleScene=false;
     directDialogueValid=false;
     directTitleBackdrop=directHudLastStartup=false;
 }

@@ -1,5 +1,6 @@
 // Owned stereo targets, no runtime/session/wait/acquire/release calls.
 bool standaloneSbs=false;
+unsigned standaloneCameraMode=0;
 std::array<GLuint,3> standaloneTextures{};
 rmgxr::mirror::Rect StandaloneOutputRect(){
  GLint viewport[4]{};gl->glGetIntegerv(GL_VIEWPORT,viewport);
@@ -26,6 +27,9 @@ bool BeginStandalone(RMGXRDirectEyeFrame*out){
  if(out&&(out->size!=sizeof(*out)||out->version!=RMGXR_DIRECT_EYE_ABI))return false;
  if(!directBegun){
   SyncStereoWindowPresentation();
+  // Share the selected camera across both eyes and all metadata queries.
+  const int selectedCamera=g_liveGameCameraLock.load();
+  standaloneCameraMode=unsigned(directStereoWindow?rmgxr::tabletop::CameraLock(selectedCamera):selectedCamera);
   if(!AllocateStandalone()){directFatal=true;return false;}
   if(!rmgxr::sbs::Views(g_liveSbsDepth.load(std::memory_order_relaxed),g_liveSbsConvergence.load(std::memory_order_relaxed),directViews))return false;
   XrPosef origin{};origin.orientation.w=1;
@@ -40,7 +44,7 @@ bool BeginStandalone(RMGXRDirectEyeFrame*out){
   gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER,directHudFbo);gl->glDisable(GL_SCISSOR_TEST);gl->glColorMask(1,1,1,1);gl->glDepthMask(1);gl->glClearColor(0,0,0,0);gl->glClearDepthf(1);gl->glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);gl->glClearColor(color[0],color[1],color[2],color[3]);gl->glClearDepthf(z);gl->glColorMask(mask[0],mask[1],mask[2],mask[3]);gl->glDepthMask(depthMask);if(scissor)gl->glEnable(GL_SCISSOR_TEST);directHudReady=true;
  }
  out->manualPlaneWidth=0;out->manualGameUnitsPerMetre=0;
- out->gameCameraLock=unsigned(rmgxr::paper_tabletop::CameraLock(g_liveGameCameraLock.load()));out->serial=directSerial;out->width=swapchainWidth;out->height=swapchainHeight;out->nativeCamera=1;
+ out->gameCameraLock=standaloneCameraMode;out->serial=directSerial;out->width=swapchainWidth;out->height=swapchainHeight;out->nativeCamera=1;
  for(unsigned e=0;e<2;++e){out->framebuffer[e]=directFbo[e];std::copy(directPlaneProjection[e].begin(),directPlaneProjection[e].end(),out->clipFromPlane[e]);std::copy(directNativeProjection[e].begin(),directNativeProjection[e].end(),out->clipFromGameView[e]);}
  out->hudFramebuffer=out->requestHud?directHudFbo:0;out->hudWidth=hudSwapchainWidth;out->hudHeight=hudSwapchainHeight;
  return true;

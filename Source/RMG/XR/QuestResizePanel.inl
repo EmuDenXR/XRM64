@@ -9,27 +9,46 @@ bool CreateResizeChain(){
  }
  return true;
 }
+#include "QuestQuickPanel.inl"
 bool PrepareQuestResizePanel(XrCompositionLayerQuad&quad,unsigned reservedLayers=2){
  if(!questResize.Target()||resizePanelFailed||sessionState!=XR_SESSION_STATE_FOCUSED)return false;
- const auto fail=[&](){resizePanelFailed=true;questResize.Reset();questActions.SetEditing(false);LogWarning("1.10B Quest sizing panel unavailable; edit mode stopped, gameplay retained.");return false;};
+ const auto fail=[&](){resizePanelFailed=true;CancelQuickSettings();questResize.Reset();questActions.SetEditing(false);LogWarning("1.10B Quest sizing panel unavailable; edit mode stopped, gameplay retained.");return false;};
  if(reservedLayers>=resizeMaxLayers||!CreateResizeChain())return fail();
  const char*targets[]={"","WORLD","HUD","BACKGROUND","ALL"};const int target=questResize.Target();
  QImage image(768,192,QImage::Format_RGBA8888_Premultiplied);image.fill(Qt::transparent);
  {QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing,!directMrMode);painter.setPen(Qt::NoPen);painter.setBrush(QColor(15,22,32,directMrMode?255:238));painter.drawRoundedRect(0,0,768,192,18,18);
+  if(quickMenu.Active())PaintQuickSettings(painter);
+  else {
   QFont font;font.setPixelSize(target==4?23:30);font.setBold(true);painter.setFont(font);painter.setPen(QColor(90,220,245));
-  const float value=target==1?g_liveWorldScale.load()*100:target==2?g_liveHudWidth.load():g_liveBackgroundWidth.load();
-  const QString title=target==4?QString("ALL  |  World %1%  HUD %2m  BG %3m").arg(g_liveWorldScale.load()*100,0,'f',0).arg(g_liveHudWidth.load(),0,'f',1).arg(g_liveBackgroundWidth.load(),0,'f',1):QString("%1 SIZE  %2%3").arg(targets[target]).arg(value,0,'f',target==1?0:2).arg(target==1?"%":" m");
+  const auto& s=directSizing;
+  const float value=target==1?s.world*100:target==2?s.hud:s.background;
+  QString title=target==4
+      ?QString("%1  |  World %2%   HUD %3m   BG %4").arg(questResize.Linked()?"ALL LINKED":"ALL SEPARATE")
+         .arg(s.world*100,0,'f',0).arg(s.hud,0,'f',2)
+         .arg(s.backgroundControls.enabled?QString::number(s.background,'f',2)+"m":"off")
+      :QString("%1 SIZE  %2%3").arg(targets[target]).arg(value,0,'f',target==1?0:2).arg(target==1?"%":" m");
+  if(directPaperMarioTabletop&&!directStereoWindow)title.prepend(paperBattle.active?"BATTLE  |  ":"FIELD  |  ");
   painter.drawText(QRect(20,8,728,40),Qt::AlignCenter,title);
   font.setBold(false);font.setPixelSize(23);painter.setFont(font);painter.setPen(Qt::white);
-  painter.drawText(QRect(12,48,744,30),Qt::AlignCenter,target==2?"ONE grip: move HUD | BOTH grips: rotate + resize":questResize.Dragging()?"Pull hands apart to enlarge / together to shrink":target==4?"ONE grip: move world + HUD | BOTH grips: resize":"ONE grip: move world | BOTH grips: rotate + resize");
-  painter.drawText(QRect(12,82,744,30),Qt::AlignCenter,"Y: next layer    X: reset layer    A: keep    B: undo");
-  font.setPixelSize(18);painter.setFont(font);painter.drawText(QRect(12,113,744,24),Qt::AlignCenter,"Left stick: LEFT / RIGHT / UP / DOWN | Right stick: NEAR / FAR");
+  painter.drawText(QRect(12,48,744,30),Qt::AlignCenter,questResize.Linked()?
+      "One grip to move   |   Both grips to rotate and resize together":target==2?"ONE grip: move HUD | BOTH grips: rotate + resize":questResize.Dragging()?"Pull hands apart to enlarge / together to shrink":target==4?"ONE grip: move world + HUD | BOTH grips: resize":"ONE grip: move world | BOTH grips: rotate + resize");
+  painter.drawText(QRect(12,82,744,30),Qt::AlignCenter,
+      paperBattle.active?"Y: layer   X: reset   A: save battle   B: undo   RT: VR settings":
+                         "Y: layer   X: reset   A: keep   B: undo   RT: VR settings");
+  font.setPixelSize(18);painter.setFont(font);painter.drawText(QRect(12,113,744,24),Qt::AlignCenter,
+      target==4?(questResize.Linked()?"LT to unlink   |   Left stick to move   |   Right stick for depth":
+                                     "LT to link all   |   Left stick to move   |   Right stick for depth"):
+      "Left stick: LEFT / RIGHT / UP / DOWN | Right stick: NEAR / FAR");
   font.setPixelSize(16);painter.setFont(font);
   const QString position=target==2
-      ?QString("HUD: X %1 m   Y %2 m   Distance %3 m").arg(g_liveHudOffsetX.load(),0,'f',2).arg(g_liveHudOffsetY.load(),0,'f',2).arg(g_liveHudDistance.load(),0,'f',2)
-      :QString("World offsets: X %1 m   Y %2 m   Depth %3 m").arg(g_liveWorldX.load(),0,'f',2).arg(g_liveWorldY.load(),0,'f',2).arg(g_liveWorldDepth.load(),0,'f',2);
+      ?QString("HUD: X %1 m   Y %2 m   Distance %3 m").arg(s.hudX,0,'f',2).arg(s.hudY,0,'f',2).arg(s.hudDistance,0,'f',2)
+      :target==3?QString("Background: X %1 m   Y %2 m   Distance %3 m").arg(s.backgroundControls.x,0,'f',2).arg(s.backgroundControls.y,0,'f',2).arg(s.backgroundControls.distance,0,'f',2)
+      :QString("World offsets: X %1 m   Y %2 m   Depth %3 m").arg(s.worldX,0,'f',2).arg(s.worldY,0,'f',2).arg(s.worldDepth,0,'f',2);
   painter.drawText(QRect(12,137,744,22),Qt::AlignCenter,position);
-  font.setPixelSize(16);painter.setFont(font);painter.setPen(QColor(180,195,210));painter.drawText(QRect(12,163,744,26),Qt::AlignCenter,"Use VR Settings > Save to per-game settings to keep changes");}
+  font.setPixelSize(16);painter.setFont(font);painter.setPen(QColor(180,195,210));painter.drawText(QRect(12,163,744,26),Qt::AlignCenter,
+      paperBattle.active?"RT: VR settings  >  Save Battle Settings      A: Save layout only":"RT: VR settings  >  Save Field Settings");
+  }
+ }
 #if QT_VERSION >= QT_VERSION_CHECK(6,9,0)
  image=image.flipped(Qt::Vertical);
 #else

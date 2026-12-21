@@ -1,0 +1,421 @@
+area,map,name,entry,story,kind,entries,region
+0,0,kmr_00,0,-126,field,0,Goomba Region
+0,1,kmr_02,1,-124,field,0 1 2 3 4 5 6 7 8 9 10,Goomba Region
+0,2,kmr_03,0,-121,field,0 1 2,Goomba Region
+0,3,kmr_04,0,-119,field,0 1 2 3 4 5 6 7 8 9 10,Goomba Region
+0,4,kmr_05,0,-118,field,0 1,Goomba Region
+0,5,kmr_06,0,-117,field,0 1,Goomba Region
+0,6,kmr_07,0,-114,field,0 1 2 3 4 5 6 7 8 9 10,Goomba Region
+0,7,kmr_09,0,-114,field,0 1,Goomba Region
+0,8,kmr_10,0,-114,field,0 1 2,Goomba Region
+0,9,kmr_11,0,-114,field,0 1,Goomba Region
+0,10,kmr_12,0,-114,field,0 1,Goomba Region
+0,11,kmr_20,4,-70,field,0 1 2 3 4,Goomba Region
+0,12,kmr_21,0,-128,special,0,Goomba Region
+0,13,kmr_22,0,-128,special,0 1 2 3 4 5 6 7 8,Goomba Region
+0,14,kmr_23,0,-77,special,0 1 2 3 4 5 6 7,Goomba Region
+0,15,kmr_24,0,-106,special,0,Goomba Region
+0,16,kmr_30,0,96,special,0,Goomba Region
+1,0,machi,0,-99,special,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16,Toad Town
+1,1,mac_00,0,-99,field,0 1 2 3 4 5 6 7,Toad Town
+1,2,mac_01,0,-99,field,0 1 2 3 4 5,Toad Town
+1,3,mac_02,0,-99,field,0 1 2 3 4 5,Toad Town
+1,4,mac_03,0,-99,field,0 1 2 3,Toad Town
+1,5,mac_04,0,-99,field,0 1 2 3 4 5,Toad Town
+1,6,mac_05,0,-99,field,0 1 2 3,Toad Town
+1,7,mac_06,0,10,special,0,Toad Town
+2,0,tik_01,0,-70,field,0 1 2 3 4,Toad Town Tunnels
+2,1,tik_02,0,-70,field,0,Toad Town Tunnels
+2,2,tik_03,0,-70,field,0 1 2,Toad Town Tunnels
+2,3,tik_04,0,-70,field,0 1 2 3,Toad Town Tunnels
+2,4,tik_05,0,-70,field,0 1 2 3,Toad Town Tunnels
+2,5,tik_06,0,-70,field,0 1 2 3,Toad Town Tunnels
+2,6,tik_07,0,-70,field,0 1 2,Toad Town Tunnels
+2,7,tik_08,0,-70,field,0 1 2 3 4,Toad Town Tunnels
+2,8,tik_09,0,-70,field,0 1 2,Toad Town Tunnels
+2,9,tik_10,0,-70,field,0,Toad Town Tunnels
+2,10,tik_12,0,-70,field,0,Toad Town Tunnels
+2,11,tik_14,0,-70,field,0 1,Toad Town Tunnels
+2,12,tik_15,0,-70,field,0 1,Toad Town Tunnels
+2,13,tik_17,0,-70,field,0 1,Toad Town Tunnels
+2,14,tik_18,0,-70,field,0 1,Toad Town Tunnels
+2,15,tik_19,0,-70,field,0,Toad Town Tunnels
+2,16,tik_20,0,-70,field,0 1 2,Toad Town Tunnels
+2,17,tik_21,0,-70,field,0 1 2,Toad Town Tunnels
+2,18,tik_22,0,-70,field,0 1,Toad Town Tunnels
+2,19,tik_23,0,-70,field,0 1,Toad Town Tunnels
+2,20,tik_24,0,-70,field,0 1,Toad Town Tunnels
+2,21,tik_25,0,-70,field,0,Toad Town Tunnels
+3,0,kgr_01,0,9,field,0 1,Inside the Whale
+3,1,kgr_02,0,9,field,0,Inside the Whale
+4,0,kkj_00,1,-128,field,0 1 2 3 4 5 6,Peach's Castle
+4,1,kkj_01,0,-128,field,0 1 2 3 4 5 6 7,Peach's Castle
+4,2,kkj_02,0,-128,field,0 1 2,Peach's Castle
+4,3,kkj_03,0,-128,special,0 1 2,Peach's Castle
+4,4,kkj_10,0,95,field,0 1 2 3 4,Peach's Castle
+4,5,kkj_11,0,95,field,0 1 2 3 4 5 6 7 8,Peach's Castle
+4,6,kkj_12,0,95,field,0 1,Peach's Castle
+4,7,kkj_13,0,95,field,0 1 2 3,Peach's Castle
+4,8,kkj_14,0,95,field,0 1 2 3 4 5 6 7 8 9 10 11,Peach's Castle
+4,9,kkj_15,0,95,field,0 1 2,Peach's Castle
+4,10,kkj_16,0,95,field,0,Peach's Castle
+4,11,kkj_17,0,95,field,0,Peach's Castle
+4,12,kkj_18,0,95,field,0,Peach's Castle
+4,13,kkj_19,0,95,field,0,Peach's Castle
+4,14,kkj_20,0,95,field,0,Peach's Castle
+4,15,kkj_21,0,95,field,0,Peach's Castle
+4,16,kkj_22,0,95,field,0 1,Peach's Castle
+4,17,kkj_23,0,95,field,0 1,Peach's Castle
+4,18,kkj_24,0,95,field,0 1,Peach's Castle
+4,19,kkj_25,0,95,special,0,Peach's Castle
+4,20,kkj_26,0,95,field,0 1 2 3,Peach's Castle
+4,22,kkj_27,0,95,field,0 1,Peach's Castle
+4,23,kkj_28,0,95,field,0,Peach's Castle
+4,24,kkj_29,0,95,field,0,Peach's Castle
+5,0,hos_00,0,-107,field,0 1 2 3,Star Region
+5,1,hos_01,0,-103,field,0 1,Star Region
+5,2,hos_02,1,91,field,0 1 2 3 4 5 6 7 8 9 10,Star Region
+5,3,hos_03,0,91,field,0 1 2 3 4 5 6 7 8 9 10,Star Region
+5,4,hos_04,0,91,field,0 1 2 3 4,Star Region
+5,5,hos_05,0,91,field,0 1 2 3 4 5 6 7 8 9 10,Star Region
+5,6,hos_06,0,-103,field,0,Star Region
+5,7,hos_10,2,-128,special,0 1 2 3 4 5,Star Region
+5,8,hos_20,0,92,special,0 1 2,Star Region
+6,0,nok_01,0,-91,field,0 1,Koopa Region
+6,1,nok_02,0,-91,field,0 1 2 3 4,Koopa Region
+6,2,nok_03,0,-91,field,0 1,Koopa Region
+6,3,nok_04,0,-91,field,0,Koopa Region
+6,4,nok_11,0,-91,field,0 1,Koopa Region
+6,5,nok_12,0,-91,field,0 1 2 3,Koopa Region
+6,6,nok_13,0,-91,field,0 1 2,Koopa Region
+6,7,nok_14,0,-91,field,0 1,Koopa Region
+6,8,nok_15,0,-91,field,0 1 2 3 4,Koopa Region
+7,0,trd_00,0,-80,field,0 1 2 3 4 5,Koopa Bros. Fortress
+7,1,trd_01,0,-80,field,0 1 2 3,Koopa Bros. Fortress
+7,2,trd_02,0,-80,field,0 1 2 3 4,Koopa Bros. Fortress
+7,3,trd_03,0,-80,field,0 1 2 3 4,Koopa Bros. Fortress
+7,4,trd_04,0,-80,field,0 1 2 3 4 5,Koopa Bros. Fortress
+7,5,trd_05,0,-80,field,0 1 2 3,Koopa Bros. Fortress
+7,6,trd_06,1,-80,field,0 1 2 3,Koopa Bros. Fortress
+7,7,trd_07,0,-80,field,0 1,Koopa Bros. Fortress
+7,8,trd_08,0,-80,field,0,Koopa Bros. Fortress
+7,9,trd_09,0,-80,field,0 1 2,Koopa Bros. Fortress
+7,10,trd_10,0,-80,field,0 1,Koopa Bros. Fortress
+8,0,iwa_00,0,-70,field,0 1 2,Mt. Rugged
+8,1,iwa_01,0,-70,field,0 1 2 3,Mt. Rugged
+8,2,iwa_02,0,-70,field,0 1 2 3,Mt. Rugged
+8,3,iwa_03,0,-70,field,0,Mt. Rugged
+8,4,iwa_04,0,-70,field,0 1,Mt. Rugged
+8,5,iwa_10,0,-70,field,0 1,Mt. Rugged
+8,6,iwa_11,0,-70,special,0 1,Mt. Rugged
+9,0,dro_01,0,-68,field,0 1 2 3 4 5 6 7 8 9 10,Dry Dry Outpost
+9,1,dro_02,0,-68,field,0 1 2 3,Dry Dry Outpost
+10,0,sbk_00,0,-62,field,0 1 2 3,Dry Dry Desert
+10,1,sbk_01,0,-62,field,0 1 2 3,Dry Dry Desert
+10,2,sbk_02,0,-62,field,0 1 2 3 4 5 6 7,Dry Dry Desert
+10,3,sbk_03,0,-62,field,0 1 2 3,Dry Dry Desert
+10,4,sbk_04,0,-62,field,0 1 2 3,Dry Dry Desert
+10,5,sbk_05,0,-62,field,0 1 2 3 4,Dry Dry Desert
+10,6,sbk_06,0,-62,field,0 1 2 3,Dry Dry Desert
+10,7,sbk_10,0,-62,field,0 1 2 3,Dry Dry Desert
+10,8,sbk_11,0,-62,field,0 1 2 3,Dry Dry Desert
+10,9,sbk_12,0,-62,field,0 1 2 3,Dry Dry Desert
+10,10,sbk_13,0,-62,field,0 1 2 3,Dry Dry Desert
+10,11,sbk_14,0,-62,field,0 1 2 3 4,Dry Dry Desert
+10,12,sbk_15,0,-62,field,0 1 2 3,Dry Dry Desert
+10,13,sbk_16,0,-62,field,0 1 2 3,Dry Dry Desert
+10,14,sbk_20,0,-62,field,0 1 2 3,Dry Dry Desert
+10,15,sbk_21,0,-62,field,0 1 2 3,Dry Dry Desert
+10,16,sbk_22,0,-62,field,0 1 2 3,Dry Dry Desert
+10,17,sbk_23,0,-62,field,0 1 2 3,Dry Dry Desert
+10,18,sbk_24,0,-62,field,0 1 2 3 4,Dry Dry Desert
+10,19,sbk_25,0,-62,field,0 1 2 3,Dry Dry Desert
+10,20,sbk_26,0,-62,field,0 1 2 3,Dry Dry Desert
+10,21,sbk_30,0,-62,field,0 1 2 3 4 5,Dry Dry Desert
+10,22,sbk_31,0,-62,field,0 1 2 3,Dry Dry Desert
+10,23,sbk_32,0,-62,field,0 1 2 3 4,Dry Dry Desert
+10,24,sbk_33,0,-62,field,0 1 2 3,Dry Dry Desert
+10,25,sbk_34,0,-62,field,0 1 2 3,Dry Dry Desert
+10,26,sbk_35,0,-62,field,0 1 2 3,Dry Dry Desert
+10,27,sbk_36,0,-62,field,0 1 2 3,Dry Dry Desert
+10,28,sbk_40,0,-62,field,0 1 2 3,Dry Dry Desert
+10,29,sbk_41,0,-62,field,0 1 2 3,Dry Dry Desert
+10,30,sbk_42,0,-62,field,0 1 2 3,Dry Dry Desert
+10,31,sbk_43,0,-62,field,0 1 2 3,Dry Dry Desert
+10,32,sbk_44,0,-62,field,0 1 2 3,Dry Dry Desert
+10,33,sbk_45,0,-62,field,0 1 2 3 4,Dry Dry Desert
+10,34,sbk_46,0,-62,field,0 1 2 3,Dry Dry Desert
+10,35,sbk_50,0,-62,field,0 1 2 3,Dry Dry Desert
+10,36,sbk_51,0,-62,field,0 1 2 3,Dry Dry Desert
+10,37,sbk_52,0,-62,field,0 1 2 3,Dry Dry Desert
+10,38,sbk_53,0,-62,field,0 1 2 3,Dry Dry Desert
+10,39,sbk_54,0,-62,field,0 1 2 3,Dry Dry Desert
+10,40,sbk_55,0,-62,field,0 1 2 3,Dry Dry Desert
+10,41,sbk_56,0,-62,field,0 1 2 3,Dry Dry Desert
+10,42,sbk_60,0,-62,field,0 1 2 3,Dry Dry Desert
+10,43,sbk_61,0,-62,field,0 1 2 3,Dry Dry Desert
+10,44,sbk_62,0,-62,field,0 1 2 3,Dry Dry Desert
+10,45,sbk_63,0,-62,field,0 1 2 3,Dry Dry Desert
+10,46,sbk_64,0,-62,field,0 1 2 3,Dry Dry Desert
+10,47,sbk_65,0,-62,field,0 1 2 3,Dry Dry Desert
+10,48,sbk_66,0,-62,field,0 1 2 3,Dry Dry Desert
+10,49,sbk_99,0,-62,field,0 1,Dry Dry Desert
+11,0,isk_01,0,-57,field,0 1,Dry Dry Ruins
+11,1,isk_02,0,-57,field,0 1 2,Dry Dry Ruins
+11,2,isk_03,0,-57,field,0 1 2,Dry Dry Ruins
+11,3,isk_04,0,-57,field,0 1 2 3 4 5,Dry Dry Ruins
+11,4,isk_05,0,-57,field,0,Dry Dry Ruins
+11,5,isk_06,0,-57,field,0 1,Dry Dry Ruins
+11,6,isk_07,0,-57,field,0 1,Dry Dry Ruins
+11,7,isk_08,0,-57,field,0 1 2 3,Dry Dry Ruins
+11,8,isk_09,0,-57,field,0,Dry Dry Ruins
+11,9,isk_10,0,-57,field,0 1 2,Dry Dry Ruins
+11,10,isk_11,0,-57,field,0 1 2 3,Dry Dry Ruins
+11,11,isk_12,0,-57,field,0 1 2 3,Dry Dry Ruins
+11,12,isk_13,0,-57,field,0,Dry Dry Ruins
+11,13,isk_14,0,-57,field,0,Dry Dry Ruins
+11,14,isk_16,0,-57,field,0 1,Dry Dry Ruins
+11,15,isk_18,0,-57,field,0 1,Dry Dry Ruins
+11,16,isk_19,0,-57,field,0 1,Dry Dry Ruins
+12,0,mim_01,0,-49,field,0 1 2 3,Forever Forest
+12,1,mim_02,0,-49,field,0 1 2 3,Forever Forest
+12,2,mim_03,0,-49,field,0 1 2 3,Forever Forest
+12,3,mim_04,0,-49,field,0 1 2 3,Forever Forest
+12,4,mim_05,0,-49,field,0 1 2 3,Forever Forest
+12,5,mim_06,0,-49,field,0 1 2 3,Forever Forest
+12,6,mim_07,0,-49,field,0 1 2 3,Forever Forest
+12,7,mim_08,0,-49,field,0 1 2 3,Forever Forest
+12,8,mim_09,0,-49,field,0 1 2 3,Forever Forest
+12,9,mim_10,0,-49,field,0 1,Forever Forest
+12,10,mim_11,0,-49,field,0 1 2 3 4 5,Forever Forest
+12,11,mim_12,0,-49,field,0 1,Forever Forest
+13,0,obk_01,0,-40,field,0 1 2 3 4 5 6,Boo's Mansion
+13,1,obk_02,0,-40,field,0 1 2,Boo's Mansion
+13,2,obk_03,0,-40,field,0 1 2,Boo's Mansion
+13,3,obk_04,0,-40,field,0,Boo's Mansion
+13,4,obk_05,0,-40,field,0,Boo's Mansion
+13,5,obk_06,0,-40,field,0 1,Boo's Mansion
+13,6,obk_07,0,-40,field,0,Boo's Mansion
+13,7,obk_08,0,-40,field,0,Boo's Mansion
+13,8,obk_09,0,-40,field,0 1 2,Boo's Mansion
+14,0,arn_02,0,-33,field,0 1,Gusty Gulch
+14,1,arn_03,0,-33,field,0 1,Gusty Gulch
+14,2,arn_04,0,-33,field,0 1,Gusty Gulch
+14,3,arn_05,0,-33,field,0 1,Gusty Gulch
+14,4,arn_07,0,-33,field,0 1 2 3,Gusty Gulch
+14,5,arn_08,0,-24,field,0 1 2,Gusty Gulch
+14,6,arn_09,0,-33,field,0 1,Gusty Gulch
+14,7,arn_10,0,-33,field,0 1,Gusty Gulch
+14,8,arn_11,0,-33,field,0,Gusty Gulch
+14,9,arn_12,0,-33,field,0 1,Gusty Gulch
+14,10,arn_13,0,-33,field,0 1,Gusty Gulch
+15,0,dgb_00,0,-32,field,0 1,Tubba Blubba's Castle
+15,1,dgb_01,0,-32,field,0 1 2 3 4 5 6,Tubba Blubba's Castle
+15,2,dgb_02,0,-32,field,0 1 2 3,Tubba Blubba's Castle
+15,3,dgb_03,0,-32,field,0 1 2 3 4 5,Tubba Blubba's Castle
+15,4,dgb_04,0,-32,field,0 1,Tubba Blubba's Castle
+15,5,dgb_05,0,-32,field,0,Tubba Blubba's Castle
+15,6,dgb_06,0,-32,field,0 1,Tubba Blubba's Castle
+15,7,dgb_07,0,-32,field,0 1,Tubba Blubba's Castle
+15,8,dgb_08,0,-32,field,0 1,Tubba Blubba's Castle
+15,9,dgb_09,0,-32,field,0 1 2 3,Tubba Blubba's Castle
+15,10,dgb_10,0,-32,field,0 1,Tubba Blubba's Castle
+15,11,dgb_11,0,-32,field,0 1 2 3,Tubba Blubba's Castle
+15,12,dgb_12,0,-32,field,0,Tubba Blubba's Castle
+15,13,dgb_13,0,-32,field,0,Tubba Blubba's Castle
+15,14,dgb_14,0,-32,field,0 1,Tubba Blubba's Castle
+15,15,dgb_15,0,-32,field,0 1 2,Tubba Blubba's Castle
+15,16,dgb_16,0,-32,field,0,Tubba Blubba's Castle
+15,17,dgb_17,0,-32,field,0 1,Tubba Blubba's Castle
+15,18,dgb_18,0,-32,field,0,Tubba Blubba's Castle
+16,0,omo_01,0,2,field,0,Shy Guy's Toy Box
+16,1,omo_02,0,2,field,0 1,Shy Guy's Toy Box
+16,2,omo_03,0,2,field,0 1 2 3 4 5 6,Shy Guy's Toy Box
+16,3,omo_04,0,2,field,0,Shy Guy's Toy Box
+16,4,omo_05,0,2,field,0 1 2 3,Shy Guy's Toy Box
+16,5,omo_06,0,2,field,0 1 2 3 4,Shy Guy's Toy Box
+16,6,omo_07,0,2,field,0,Shy Guy's Toy Box
+16,7,omo_08,0,2,field,0 1 2,Shy Guy's Toy Box
+16,8,omo_09,0,2,field,0,Shy Guy's Toy Box
+16,9,omo_10,0,2,field,0 1 2 3,Shy Guy's Toy Box
+16,10,omo_11,0,2,field,0 1,Shy Guy's Toy Box
+16,11,omo_12,0,2,field,0,Shy Guy's Toy Box
+16,12,omo_13,0,2,field,0 1,Shy Guy's Toy Box
+16,13,omo_14,0,2,field,0 1,Shy Guy's Toy Box
+16,14,omo_15,0,2,field,0,Shy Guy's Toy Box
+16,15,omo_16,0,2,field,0 1,Shy Guy's Toy Box
+16,16,omo_17,0,2,field,0 1 2 3 4 5,Shy Guy's Toy Box
+17,0,jan_00,0,16,field,0 1 2,Jade Jungle
+17,1,jan_01,0,16,field,0 1,Jade Jungle
+17,2,jan_02,0,16,field,0 1,Jade Jungle
+17,3,jan_03,0,16,field,0 1 2 3,Jade Jungle
+17,4,jan_04,0,16,field,0 1 2 3 4,Jade Jungle
+17,5,jan_05,0,16,field,0 1 2 3,Jade Jungle
+17,6,jan_06,0,16,field,0 1 2 3,Jade Jungle
+17,7,jan_07,0,16,field,0,Jade Jungle
+17,8,jan_08,0,16,field,0 1 2,Jade Jungle
+17,9,jan_09,0,16,field,0 1 2 3,Jade Jungle
+17,10,jan_10,0,16,field,0,Jade Jungle
+17,11,jan_11,0,16,field,0,Jade Jungle
+17,12,jan_12,0,16,field,0 1,Jade Jungle
+17,13,jan_13,0,16,field,0 1,Jade Jungle
+17,14,jan_14,0,16,field,0 1,Jade Jungle
+17,15,jan_15,0,16,field,0 1,Jade Jungle
+17,16,jan_16,0,16,field,0 1 2 3 4,Jade Jungle
+17,17,jan_17,0,16,field,0 1,Jade Jungle
+17,18,jan_18,0,16,field,0 1,Jade Jungle
+17,19,jan_19,0,16,field,0 1,Jade Jungle
+17,20,jan_22,0,16,field,0 1 2 3,Jade Jungle
+17,21,jan_23,0,16,field,0,Jade Jungle
+18,0,kzn_01,0,27,field,0 1,Mt. Lavalava
+18,1,kzn_02,0,27,field,0 1 2,Mt. Lavalava
+18,2,kzn_03,0,27,field,0 1 2 3 4,Mt. Lavalava
+18,3,kzn_04,0,27,field,0,Mt. Lavalava
+18,4,kzn_05,0,27,field,0 1,Mt. Lavalava
+18,5,kzn_06,0,27,field,0 1 2,Mt. Lavalava
+18,6,kzn_07,0,27,field,0,Mt. Lavalava
+18,7,kzn_08,0,27,field,0,Mt. Lavalava
+18,8,kzn_09,0,27,field,0 1 2,Mt. Lavalava
+18,9,kzn_10,0,27,field,0 1,Mt. Lavalava
+18,10,kzn_11,0,27,field,0 1,Mt. Lavalava
+18,11,kzn_17,0,27,field,0 1,Mt. Lavalava
+18,12,kzn_18,0,27,field,0 1 2,Mt. Lavalava
+18,13,kzn_19,0,27,field,0 1 2 3,Mt. Lavalava
+18,14,kzn_20,0,27,field,0 1,Mt. Lavalava
+18,15,kzn_22,0,27,field,0,Mt. Lavalava
+18,16,kzn_23,0,37,special,0,Mt. Lavalava
+19,0,flo_00,0,51,field,0 1 2 3 4 5 6 7 8 9 10,Flower Fields
+19,1,flo_03,0,51,field,0 1 2,Flower Fields
+19,2,flo_07,0,51,field,0 1,Flower Fields
+19,3,flo_08,0,51,field,0 1,Flower Fields
+19,4,flo_09,0,51,field,0 1,Flower Fields
+19,5,flo_10,0,51,field,0 1 2,Flower Fields
+19,6,flo_11,0,51,field,0 1 2 3 4 5 6 7,Flower Fields
+19,7,flo_12,0,51,field,0 1,Flower Fields
+19,8,flo_13,0,51,field,0 1,Flower Fields
+19,9,flo_14,0,51,field,0 1,Flower Fields
+19,10,flo_15,0,51,field,0 1,Flower Fields
+19,11,flo_16,0,51,field,0 1,Flower Fields
+19,12,flo_17,0,51,field,0 1,Flower Fields
+19,13,flo_18,0,51,field,0 1,Flower Fields
+19,14,flo_19,0,51,field,0 1 2 3,Flower Fields
+19,15,flo_21,0,51,field,0,Flower Fields
+19,16,flo_22,0,51,field,0,Flower Fields
+19,17,flo_23,0,51,field,0 1,Flower Fields
+19,18,flo_24,0,51,field,0 1 2,Flower Fields
+19,19,flo_25,0,51,field,0 1,Flower Fields
+20,0,sam_01,0,74,field,0 1,Shiver Region
+20,1,sam_02,0,74,field,0 1 2 3,Shiver Region
+20,2,sam_03,0,74,field,0 1,Shiver Region
+20,3,sam_04,0,74,field,0 1 2 3,Shiver Region
+20,4,sam_05,0,74,field,0 1,Shiver Region
+20,5,sam_06,0,74,field,0,Shiver Region
+20,6,sam_07,0,74,field,0 1,Shiver Region
+20,7,sam_08,0,74,field,0 1,Shiver Region
+20,8,sam_09,0,74,field,0 1,Shiver Region
+20,9,sam_10,0,74,field,0 1 2 3,Shiver Region
+20,10,sam_11,0,74,field,0 1 2,Shiver Region
+20,11,sam_12,0,74,field,0,Shiver Region
+21,0,pra_01,0,83,field,0 1 2 3 4,Crystal Palace
+21,1,pra_02,0,83,field,0 1 2 3 4 5,Crystal Palace
+21,2,pra_03,0,83,field,0 1 2,Crystal Palace
+21,3,pra_04,0,83,field,0 1 2,Crystal Palace
+21,4,pra_05,0,83,field,0,Crystal Palace
+21,5,pra_06,0,83,field,0,Crystal Palace
+21,6,pra_09,0,83,field,0 1,Crystal Palace
+21,7,pra_10,0,83,field,0 1,Crystal Palace
+21,8,pra_11,0,83,field,0,Crystal Palace
+21,9,pra_12,0,83,field,0,Crystal Palace
+21,10,pra_13,0,83,field,0 1 2 3,Crystal Palace
+21,11,pra_14,0,83,field,0 1,Crystal Palace
+21,12,pra_15,0,83,field,0,Crystal Palace
+21,13,pra_16,0,83,field,0 1 2 3,Crystal Palace
+21,14,pra_18,0,83,field,0 1 2,Crystal Palace
+21,15,pra_19,0,83,field,0 1,Crystal Palace
+21,16,pra_20,0,83,field,0 1 2 3 4,Crystal Palace
+21,17,pra_21,0,83,field,0 1,Crystal Palace
+21,18,pra_22,0,83,field,0 1,Crystal Palace
+21,19,pra_27,0,83,field,0,Crystal Palace
+21,20,pra_28,0,83,field,0,Crystal Palace
+21,21,pra_29,0,83,field,0 1 2 3,Crystal Palace
+21,22,pra_31,0,83,field,0 1 2,Crystal Palace
+21,23,pra_32,0,83,field,0,Crystal Palace
+21,24,pra_33,0,83,field,0 1 2,Crystal Palace
+21,25,pra_34,0,83,field,0 1 2 3,Crystal Palace
+21,26,pra_35,0,83,field,0 1 2,Crystal Palace
+21,27,pra_36,0,83,field,0 1,Crystal Palace
+21,28,pra_37,0,83,field,0 1,Crystal Palace
+21,29,pra_38,0,83,field,0 1,Crystal Palace
+21,30,pra_39,0,83,field,0 1,Crystal Palace
+21,31,pra_40,0,83,field,0 1,Crystal Palace
+22,0,kpa_01,0,94,field,0 1,Bowser's Castle
+22,1,kpa_03,0,94,field,0 1,Bowser's Castle
+22,2,kpa_04,0,94,field,0 1,Bowser's Castle
+22,3,kpa_08,0,94,field,0 1,Bowser's Castle
+22,4,kpa_09,0,94,field,0 1,Bowser's Castle
+22,5,kpa_10,0,94,field,0 1 2 3 4,Bowser's Castle
+22,6,kpa_11,0,94,field,0 1 2 3 4,Bowser's Castle
+22,7,kpa_12,0,94,field,0 1 2,Bowser's Castle
+22,8,kpa_13,0,94,field,0 1 2,Bowser's Castle
+22,9,kpa_14,0,94,field,0 1 2,Bowser's Castle
+22,10,kpa_15,0,94,field,0,Bowser's Castle
+22,11,kpa_16,0,94,field,0,Bowser's Castle
+22,12,kpa_17,0,94,field,0 1,Bowser's Castle
+22,13,kpa_32,0,94,field,0 1 2 3,Bowser's Castle
+22,14,kpa_33,0,94,field,0 1 2 3,Bowser's Castle
+22,15,kpa_40,0,94,field,0 1 2 3,Bowser's Castle
+22,16,kpa_41,0,94,field,0 1 2 3,Bowser's Castle
+22,17,kpa_50,0,94,field,0 1,Bowser's Castle
+22,18,kpa_51,0,94,field,0 1,Bowser's Castle
+22,19,kpa_52,0,94,field,0 1 2,Bowser's Castle
+22,20,kpa_53,0,94,field,0 1,Bowser's Castle
+22,21,kpa_60,0,94,field,0 1 2 3 4 5,Bowser's Castle
+22,22,kpa_61,0,94,field,0 1,Bowser's Castle
+22,23,kpa_62,0,94,field,0 1 2 3,Bowser's Castle
+22,24,kpa_63,0,94,field,0 1,Bowser's Castle
+22,25,kpa_70,0,94,field,0 1,Bowser's Castle
+22,26,kpa_81,0,94,field,0 1 2 3,Bowser's Castle
+22,27,kpa_82,0,94,field,0 1,Bowser's Castle
+22,28,kpa_83,0,94,field,0 1,Bowser's Castle
+22,29,kpa_90,0,94,field,0 1,Bowser's Castle
+22,30,kpa_91,0,94,field,0,Bowser's Castle
+22,31,kpa_94,0,94,field,0 1,Bowser's Castle
+22,32,kpa_95,0,94,field,0,Bowser's Castle
+22,33,kpa_96,0,94,field,0,Bowser's Castle
+22,34,kpa_100,0,94,field,0,Bowser's Castle
+22,35,kpa_101,0,94,field,0,Bowser's Castle
+22,36,kpa_102,0,94,field,0 1,Bowser's Castle
+22,37,kpa_111,0,94,field,0 1,Bowser's Castle
+22,38,kpa_112,0,94,field,0 1,Bowser's Castle
+22,39,kpa_113,0,94,field,0 1 2,Bowser's Castle
+22,40,kpa_114,0,94,field,0 1,Bowser's Castle
+22,41,kpa_115,0,94,field,0 1 2,Bowser's Castle
+22,42,kpa_116,0,94,field,0 1,Bowser's Castle
+22,43,kpa_117,0,94,field,0,Bowser's Castle
+22,44,kpa_118,0,94,field,0 1,Bowser's Castle
+22,45,kpa_119,0,94,field,0,Bowser's Castle
+22,46,kpa_121,0,94,field,0 1,Bowser's Castle
+22,47,kpa_130,0,94,field,0 1,Bowser's Castle
+22,48,kpa_133,0,94,field,0 1 2 3,Bowser's Castle
+22,49,kpa_134,0,94,field,0 1 2 3,Bowser's Castle
+23,0,osr_00,2,-128,field,0 1 2 3 4,Peach's Castle Grounds
+23,1,osr_01,0,-107,field,0 1 2 3,Peach's Castle Grounds
+23,2,osr_02,0,95,field,0 1,Peach's Castle Grounds
+23,3,osr_03,1,-128,special,0 1 2 3 4 5 6,Peach's Castle Grounds
+23,4,osr_04,0,-128,special,0,Peach's Castle Grounds
+24,0,end_00,0,96,special,0,Ending
+24,1,end_01,0,96,special,0,Ending
+25,0,mgm_00,0,-70,special,0 1 2 3 4,Toad Town Playroom
+25,1,mgm_01,0,-70,special,0,Toad Town Playroom
+25,2,mgm_02,0,-70,special,0,Toad Town Playroom
+25,3,mgm_03,0,-70,special,0,Toad Town Playroom
+26,0,gv_01,0,96,special,0,Game Over
+27,0,tst_01,0,-114,test,0 1 2 3 4 5 6 7 8 9 10,Debug
+27,1,tst_02,0,-114,test,0 1 2 3 4 5 6 7 8 9 10,Debug
+27,2,tst_03,0,-114,test,0 1 2 3 4 5 6 7 8 9 10,Debug
+27,3,tst_04,0,-114,test,0 1 2 3 4 5 6 7 8 9 10,Debug
+27,4,tst_10,0,-114,test,0 1 2 3,Debug
+27,5,tst_11,0,-114,test,0,Debug
+27,6,tst_12,0,-114,test,0,Debug
+27,7,tst_13,0,-114,test,0,Debug
+27,8,tst_20,0,-114,test,0,Debug

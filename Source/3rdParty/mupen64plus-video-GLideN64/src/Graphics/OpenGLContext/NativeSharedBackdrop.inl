@@ -4,7 +4,7 @@
 // Draw each original live tile directly into both eyes. No merged background,
 // texture dump, cached callbacks, game memory lookup or display-list replay.
 // Proven horizontal SHADE bands use the same callbacks with ray-evaluated color.
-template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,bool ndc,unsigned route,const ::rmgxr::gradient::Band*descriptor=nullptr,bool sourceImageBackground=false,bool fullSourceImage=false,bool forceAuthoredRaster=false,bool cpuPresentation=false,bool lateRasterBackdrop=false){
+template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,bool ndc,unsigned route,const ::rmgxr::gradient::Band*descriptor=nullptr,bool sourceImageBackground=false,bool fullSourceImage=false,bool forceAuthoredRaster=false,bool cpuPresentation=false,bool lateRasterBackdrop=false,const std::array<camera::Matrix,2>* sky=nullptr){
  const auto original=[&]{if(route!=1)draw();};
  const auto location=[&](::rmgxr::uniform_locations::Slot slot){return ::rmgxr::uniform_locations::Local().Get(unsigned(program),slot,[](unsigned id,const char*name){return glGetUniformLocation(id,name);});};
  if(forceAuthoredRaster&&SharedPanoramaOwnsCurrentDraw()){original();return;}
@@ -51,7 +51,8 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
  if(::rmgxr::telephoto::TraceEnabled())::rmgxr::telephoto::diagnostics.Backdrop(fitted,onGround,traceFramed,fit,fitted?::rmgxr::telephoto::ground.Reason(inverse,fit,rasterLens):"not-fitted");
  std::array<camera::Matrix,2>transforms{};
  for(unsigned eye=0;eye<2;++eye){
-  if(fitted)transforms[eye]=::rmgxr::telephoto::Background(gNativeClipFromGameView[eye],fit);
+  if(sky)transforms[eye]=(*sky)[eye];
+  else if(fitted)transforms[eye]=::rmgxr::telephoto::Background(gNativeClipFromGameView[eye],fit);
   else if(controlled)transforms[eye]=::rmgxr::backdrop_screen::current.clip[eye];
   else if(lens){if(!backdrop::RotationOnly(inverse,gNativeClipFromGameView[eye],transforms[eye])){::rmgxr::inspector::RouteReason(::rmgxr::inspector::Reason::BackgroundTransformUnavailable);original();return;}}
   else{transforms[eye]=gDirectProjection[eye];if(transforms[eye][15]<=.000001f){::rmgxr::inspector::RouteReason(::rmgxr::inspector::Reason::BackgroundTransformUnavailable);original();return;}for(float v:transforms[eye])if(!std::isfinite(v)){::rmgxr::inspector::RouteReason(::rmgxr::inspector::Reason::BackgroundTransformUnavailable);original();return;}}

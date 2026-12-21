@@ -1,4 +1,6 @@
-#include "../../Source/RMG/XR/QuestWorldGrab.hpp"
+#include "../../Source/RMG/XR/QuestLinkedGrab.hpp"
+#include "../../Source/RMG/XR/PaperBattleLayout.hpp"
+#include "../../Source/RMG/XR/PaperBattleProfile.hpp"
 #include <cassert>
 #include <iostream>
 using namespace rmgxr::projection;using namespace XR::quest;
@@ -7,8 +9,154 @@ Matrix Hud(const XrPosef&a,const ResizeSizes&s){
  return Multiply(PoseMatrix(a),PoseMatrix({WorldRotation(s.hudYaw,s.hudPitch,s.hudRoll),{s.hudX,s.hudY,-s.hudDistance}}));
 }
 void Equal(const Matrix&a,const Matrix&b){for(unsigned j=0;j<16;++j)assert(std::abs(a[j]-b[j])<.00015f);}
+static void TestLinkedResize(){
+ const XrPosef room{WorldRotation(35,10,-15),{.2f,1.3f,.15f}};
+ const XrPosef head{WorldRotation(-12,3,5),{.31f,1.2f,-.10f}};
+ const auto backdrop=[](const XrPosef& origin,const ResizeSizes& s){
+  const auto& b=s.backgroundControls;
+  return Multiply(PoseMatrix(origin),PoseMatrix({WorldRotation(b.yaw,b.pitch,b.roll),{b.x,b.y,-b.distance}}));
+ };
+ for(bool window:{false,true})for(bool fixedHud:{false,true})for(bool fixedBg:{false,true}){
+  const auto displayed=[&](const ResizeSizes& s){
+   if(!window)return World(room,s);
+   auto m=PoseMatrix(PlaceWorld(room,{1,s.worldX,s.worldY,s.worldDepth,s.yaw,s.pitch,s.roll}));
+   for(int j=0;j<3;++j)m[12+j]-=2.5f*m[8+j];
+   return m;
+  };
+  ResizeSizes s{.14f,.97f,.21f,.16f,-.74f,-.01f,-.31f,1,-10,-3,-.02f,-.26f,.81f,-2,-1,3};
+  s.backgroundControls={.16f,-.45f,.47f,true,-22,-18,-7};
+  const auto original=s;
+  Resize edit;LinkedGrab grab;ResizeInput in;
+  in.focused=true;in.time=1000000000;in.distance=.4f;
+  const XrPosef start{WorldRotation(7,-9,6),{.035f,1.24f,-.58f}};
+  auto pose=start;
+  std::array<bool,2> valid{true,true};
+  const auto step=[&](int elapsed=11000000){
+   const auto old=s;in.time+=elapsed;
+   edit.Step(in,s);
+   if(!edit.Linked()||!(in.leftGrip||in.rightGrip)){grab.Reset();return false;}
+   std::array<XrPosef,2> hands{pose,pose};
+   hands[0].position.x-=.5f*in.distance;hands[1].position.x+=.5f*in.distance;
+   return grab.Step(edit,in,valid,hands,room,head,fixedHud,fixedBg,old,s,window);
+  };
+  step();in.leftClick=in.rightClick=true;for(int j=0;j<65;++j)step();
+  in.leftClick=in.rightClick=false;step();assert(edit.Linked());
+  in.tracked=true;in.leftGrip=in.rightGrip=1;assert(!step());
+  for(int repeat=0;repeat<20;++repeat)for(float factor:{1.4f,.7f,1.f}){
+   in.distance=.4f*factor;
+   pose=factor==1?start:XrPosef{WorldRotation(-15,9,-8),{.1f,1.19f,-.51f}};
+   assert(step());assert(step(0)); // repeated predicted time, same grip
+   const auto expected=[&](Matrix baseline){
+    auto local=Multiply(InversePose(start),baseline);
+    for(unsigned k=12;k<15;++k)local[k]*=factor;
+    return Multiply(PoseMatrix(pose),local);
+   };
+   const auto& h=fixedHud?room:head;
+   const auto& b=fixedBg?room:head;
+   Equal(displayed(s),expected(displayed(original)));
+   Equal(Hud(h,s),expected(Hud(h,original)));
+   Equal(backdrop(b,s),expected(backdrop(b,original)));
+   assert(std::abs(s.world/original.world-factor)<.00001f&&std::abs(s.hud/original.hud-factor)<.00001f);
+   assert(std::abs(s.background/original.background-factor)<.00001f&&std::abs(s.height/original.height-factor)<.00001f);
+  }
+  // No partial size commit on loss of tracking, stale poses or invalid span.
+  valid[1]=false;in.distance=.65f;assert(!step()&&s.world==original.world&&s.hud==original.hud);
+  valid[1]=true;assert(!step()&&s.world==original.world);
+  in.distance=.9f;assert(!step(300000000)&&s.background==original.background);
+  in.distance=.05f;assert(!step()&&s.hud==original.hud);
+  in.distance=.4f;assert(!step());
+  // One hand translates everything without rotating the layout.
+  in.rightGrip=0;assert(!step());pose.position.y+=.125f;pose.orientation=WorldRotation(45,80,0);
+  assert(step());
+  const auto raised=[](Matrix m){m[13]+=.125f;return m;};
+  Equal(displayed(s),raised(displayed(original)));
+  Equal(Hud(fixedHud?room:head,s),raised(Hud(fixedHud?room:head,original)));
+  Equal(backdrop(fixedBg?room:head,s),raised(backdrop(fixedBg?room:head,original)));
+  const auto before=s;pose.position.x+=100;assert(!step());
+  Equal(World(room,s),World(room,before));Equal(Hud(room,s),Hud(room,before));
+  in.leftGrip=0;in.b=true;step();assert(!edit.Target()&&s.worldDepth==original.worldDepth);
+  Equal(World(room,s),World(room,original));Equal(Hud(room,s),Hud(room,original));
+ }
+ std::cout<<"Linked resize PASS: hand pivot, head and room anchors, rotation, ratios, limits, tracking, repeated timestamps and undo.\n";
+}
 int main(){
+ TestLinkedResize();
  XrPosef anchor{{0,0,0,1},{0,1,0}};anchor.orientation=WorldRotation(35,10,-15);
+ {
+  // Restore a fresh ROM with a different Field, then cancel a second edit.
+  ResizeSizes battle{.206269f,.792071f,4.853377f,3.640033f,.058599f,.092915f,.138616f,
+                     18,-3,4,-1.48f,.11f,1.92f,14.25f,-35,73};
+  battle.backgroundControls={.25f,-.3f,3.f,true,5,4,3};
+  const auto value=battle_profile::Encode(battle);
+  ResizeSizes restored;
+  assert(!value.empty()&&battle_profile::Decode(value,restored));
+  assert(battle_profile::Encode(restored)==value);
+  PaperBattleLayout reopened;
+  reopened.Keep(restored);
+  ResizeSizes field;field.worldX=10;
+  assert(reopened.Select(true,field,true,100));
+  assert(battle_profile::Encode(reopened.stage)==value);
+  ResizeInput input;
+  reopened.Update(restored,0,4,false,input,true,100);
+  reopened.Update(field,4,4,true,input,true,100);
+  input.b=true;reopened.Update(restored,4,0,true,input,true,100);
+  assert(reopened.Select(false,field,true,100)&&reopened.Select(true,field,true,100));
+  assert(field.worldX==10&&battle_profile::Encode(reopened.stage)==value);
+  auto invalid=battle;invalid.hudYaw=NAN;assert(battle_profile::Encode(invalid).empty());
+  invalid=battle;invalid.backgroundControls.distance=201;assert(battle_profile::Encode(invalid).empty());
+  auto withScale=[&](const char* v){return std::string("v1 ")+v+value.substr(value.find(' ',3));};
+  for(auto bad:{std::string{},value.substr(0,value.size()/2),"v2"+value.substr(2),value+" 1",
+                withScale("nan"),withScale("0"),withScale("33")}){
+   assert(!battle_profile::Decode(bad,restored));
+   assert(battle_profile::Encode(restored)==value);
+  }
+  battle.backgroundControls.enabled=false;
+  assert(battle_profile::Decode(battle_profile::Encode(battle),restored)&&!restored.backgroundControls.enabled);
+  QuickSettings options{2,false,5,true,1.75f,1,0};
+  options.parallax=2.35f;options.copies=9;options.hideSky=true;
+  const auto encoded=battle_profile::EncodeOptions(options);
+  QuickSettings loaded;
+  assert(!encoded.empty() && battle_profile::DecodeOptions(encoded,loaded));
+  assert(loaded.mr==2 && !loaded.hideBackdrop && loaded.camera==5 && loaded.window);
+  assert(loaded.depth==1.75f && loaded.backgroundPlacement==0 && loaded.hudPlacement==1);
+  assert(loaded.parallax==2.35f && loaded.copies==9 && loaded.hideSky);
+  for(const std::string bad:{"v1 1","v2 0 0 0 0 0 0 0 0 0 0","v1 2 1 6 1 1 1 0 0 0 0",
+          "v1 2 1 5 1 nan 1 0 0 0 0","v1 2 1 5 1 1 1 0 0 17 0","v1 0 0 0 0 0 0 0 0 0 0 extra"}){
+   assert(!battle_profile::DecodeOptions(bad,loaded));
+   assert(battle_profile::EncodeOptions(loaded)==encoded);
+  }
+  options.parallax=NAN;assert(battle_profile::EncodeOptions(options).empty());
+  std::cout<<"Battle profile PASS: exact poses, disabled layer, fresh ROM, undo and invalid data.\n";
+ }
+ {
+  PaperBattleLayout layout;
+  ResizeSizes field{.17f,.88f,6,4,.07f,.12f,-.3f,18,-3,4,-1.48f,.11f,1.92f};
+  field.backgroundControls={.25f,-.3f,3.f,true,5,4,3};
+  assert(layout.Select(true,field,true,100));
+  auto expected=World(anchor,field);
+  for(int i=0;i<3;++i)expected[12+i]-=.85f*expected[8+i];
+  Equal(Hud(anchor,layout.stage),expected);
+  assert(std::abs(layout.stage.hud-.6528f)<.0001f);
+  ResizeInput input;
+  auto edited=layout.stage;
+  layout.Update(edited,0,4,false,input,true,100);
+  edited.world=.211f;edited.worldX=3;edited.yaw=15;edited.hudX=.2f;edited.hudYaw=32;
+  edited.backgroundControls={3,4,5,false,6,7,8};edited.height=8;
+  layout.Update(edited,4,4,true,input,true,100);
+  assert(layout.Select(false,field,true,100));
+  assert(field.hudX==-1.48f&&field.backgroundControls.yaw==5&&field.yaw==18);
+  field.worldX=-3;field.hudX=1;
+  assert(layout.Select(true,field,true,100));
+  Equal(World(anchor,edited),World(anchor,layout.stage));Equal(Hud(anchor,edited),Hud(anchor,layout.stage));
+  assert(layout.stage.height==8&&!layout.stage.backgroundControls.enabled&&layout.stage.backgroundControls.roll==8);
+  layout={};layout.Select(true,field,false,100);
+  assert(layout.stage.hudX==field.hudX);
+  layout.Update(field,0,4,false,input,false,100);
+  layout.Update(edited,4,4,true,input,false,100);
+  input.b=true;layout.Update(field,4,0,true,input,false,100);
+  assert(!layout.edited&&layout.stage.worldX==field.worldX);
+  std::cout<<"Battle layout PASS: local HUD fit, undo, independent sizes, rotations and second fight.\n";
+ }
  for(float pitch:{-120.f,-90.f,-45.f,0.f,75.f,90.f,140.f})for(float yaw:{-179.f,-60.f,0.f,150.f}){
   XrPosef p{WorldRotation(yaw,pitch,40),{0,0,0}};const auto angles=WorldAngles(PoseMatrix(p));XrPosef reconstructed{WorldRotation(angles[0],angles[1],angles[2]),{0,0,0}};Equal(PoseMatrix(p),PoseMatrix(reconstructed));
  }

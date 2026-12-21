@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <sstream>
 namespace UserInterface::Dialog {
 class HunterProfileEditor final : public QWidget {
@@ -32,9 +33,10 @@ public:
     std::function<void(bool)> previewChanged;
     explicit HunterProfileEditor(QString directory,QWidget*parent=nullptr):QWidget(parent),directory(std::move(directory)){
         setObjectName("hunterProfileEditor");auto*layout=new QVBoxLayout(this);
-        auto*help=new QLabel(tr("Saved fixes for each game. Both tabs share your edits. Save keeps them; Undo restores the last save."),this);help->setWordWrap(true);layout->addWidget(help);
+        help=new QLabel(tr("Saved fixes for each game. Both tabs share your edits. Save keeps them; Undo restores the last save."),this);help->setWordWrap(true);layout->addWidget(help);
         auto*row=new QHBoxLayout;files=new QComboBox(this);files->setObjectName("hunterProfileFiles");row->addWidget(new QLabel(tr("Game profile:"),this));row->addWidget(files,1);
-        auto*refresh=new QPushButton(tr("Reload game list"),this);row->addWidget(refresh);auto*details=new QCheckBox(tr("Advanced"),this);details->setObjectName("hunterProfileDetails");row->addWidget(details);layout->addLayout(row);
+        gameLabel=new QLabel(this);gameLabel->setObjectName("hunterProfileGame");gameLabel->setTextFormat(Qt::PlainText);row->addWidget(gameLabel,1);gameLabel->hide();
+        refresh=new QPushButton(tr("Reload game list"),this);refresh->setObjectName("hunterProfileRefresh");row->addWidget(refresh);auto*details=new QCheckBox(tr("Advanced"),this);details->setObjectName("hunterProfileDetails");row->addWidget(details);layout->addLayout(row);
         preview=new QCheckBox(tr("Preview changes"),this);preview->setObjectName("hunterProfilePreview");layout->addWidget(preview);
         enabled=new QCheckBox(tr("Apply these rules automatically when this game starts"),this);enabled->setObjectName("hunterProfileEnabled");layout->addWidget(enabled);
         table=new QTableWidget(this);table->setObjectName("hunterProfileRules");table->setColumnCount(7);table->setHorizontalHeaderLabels({tr("On"),tr("Name / notes"),tr("Match"),tr("Rule ID"),tr("Action"),tr("Size (x)"),tr("Depth (m)")});
@@ -68,9 +70,29 @@ public:
         connect(offsetYSlider,&QSlider::valueChanged,this,[this](int v){setSelectedOffset(&Rule::offsetY,v/100.f);});
         connect(importButton,&QPushButton::clicked,this,[this]{const auto path=QFileDialog::getOpenFileName(this,tr("Import Hunter profile"),{},tr("Hunter profiles (*.csv)"));if(path.isEmpty()||!discardAllowed())return;Profile p;if(read(path,p)){profile=std::move(p);render();markDirty();}});
         connect(exportButton,&QPushButton::clicked,this,[this]{Profile p;if(!collect(p))return;const auto path=QFileDialog::getSaveFileName(this,tr("Export Hunter profile"),QFileInfo(editingPath).fileName(),tr("Hunter profiles (*.csv)"));if(!path.isEmpty())write(path,p);});
+        // The settings dialog determines the scope after constructing its
+        // pages. Do not load the first file in the directory in the meantime.
+    }
+    void setGameScope(const std::string& romTitle){
+        const auto key=rmgxr::hunter_profile::ProfileStem(romTitle.data(),romTitle.size());
+        scopedKey=QString::fromStdString(key);
+        files->setEnabled(false);
+        files->hide();
+        gameLabel->setText(key.empty()?tr("Unavailable"):QString::fromStdString(romTitle).trimmed());
+        gameLabel->show();
+        help->hide();
+        refresh->setText(tr("Reload profile"));
         refreshFiles();
     }
+    void ensureLoaded(){
+        if(!initialized)refreshFiles();
+    }
+    bool scoped()const{return scopedKey.has_value();}
+    bool acceptsProfile(const QString& path)const{
+        return !scoped() || (!scopedKey->isEmpty()&&normalPath(path)==gamePath());
+    }
     void session(const QString&name,const QString&path,bool active,unsigned revision,bool=false){
+        if(!acceptsProfile(path)){deactivate();return;}
         const auto normalized=normalPath(path);const bool gameChanged=normalized!=activePath;
         activePath=normalized;activeGame=name;sessionActive=active;lastRevision=revision;
         if(gameChanged)selectedKey=0;
@@ -113,7 +135,7 @@ public:
     void removeCurrent(){if(!editingActiveGame())return;Profile p;if(!collect(p))return;p.rules.erase(std::remove_if(p.rules.begin(),p.rules.end(),[this](const Rule&r){return r.scope==selectedScope&&r.key==selectedKey;}),p.rules.end());profile=std::move(p);render();markDirty();}
     void restoreNormal(){if(!editingActiveGame())return;profile={};render();markDirty();}
     QString ruleLabel(unsigned scope,std::uint64_t key)const{if(!editingActiveGame())return {};for(const auto&r:profile.rules)if(r.scope==scope&&r.key==key)return QString::fromUtf8(r.label.c_str());return {};}
-    void deactivate(){sessionActive=false;selectedKey=0;updateButtons();}
+    void deactivate(){sessionActive=false;selectedKey=0;activePath.clear();activeGame.clear();setPreview(false);updateButtons();}
     bool hasUnsavedEdits()const{return dirty;}
     bool hasAnyUnsavedEdits()const{return dirty||!parked.isEmpty();}
     void discardAllEdits(){parked.clear();discardEdits();}
@@ -124,6 +146,14 @@ public:
         if(!write(editingPath,p))return;profile=std::move(p);dirty=false;baselineHash=fileHash(editingPath);status->setText(tr("Saved. Both tabs use this profile; previous file backed up."));publish(false);updateButtons();if(changed)changed();
     }
 private:
+    bool initialized=false;
+    std::optional<QString> scopedKey;
+    QPushButton* refresh=nullptr;
+    QLabel *help=nullptr,*gameLabel=nullptr;
+    QString gamePath()const{
+        if(!scoped()||scopedKey->isEmpty())return {};
+        return normalPath(QDir(directory).absoluteFilePath(*scopedKey+QStringLiteral(".rmgxr-hunter.csv")));
+    }
     static QString normalPath(const QString&p){return p.isEmpty()?QString():QDir::cleanPath(QDir::fromNativeSeparators(p));}
     static QByteArray fileHash(const QString&path){QFile f(path);if(!f.exists())return {};if(!f.open(QIODevice::ReadOnly))return "unreadable";return QCryptographicHash::hash(f.readAll(),QCryptographicHash::Sha256);}
     static void actions(QComboBox*c){c->addItem(QObject::tr("Automatic (default)"),0);c->addItem(QObject::tr("Hide"),6);c->addItem(QObject::tr("HUD / interface"),8);c->addItem(QObject::tr("World / 3D object"),9);c->addItem(QObject::tr("Background"),10);}
@@ -140,7 +170,7 @@ private:
     }
     bool discardAllowed(){return !dirty||QMessageBox::question(this,tr("Unsaved profile edits"),tr("Discard the shared unsaved draft?"),QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Discard;}
     void publish(bool unsaved){if(sessionActive&&editingActiveGame()&&previewActive&&!previewActive(profile,unsaved))status->setText(tr("Draft kept, but live preview is unavailable. Save still works; restart the game to apply."));}
-    void markDirty(){if(changing||syncing)return;dirty=true;Profile p;if(!collect(p))return;profile=std::move(p);syncSelected();status->setText(tr("Shared unsaved draft - live preview; Save commits and Cancel restores."));publish(true);updateButtons();if(changed)changed();}
+    void markDirty(){if(changing||syncing)return;dirty=true;Profile p;if(!collect(p))return;profile=std::move(p);syncSelected();status->setText(tr("Unsaved changes. Save to keep them or undo to restore the saved rules."));publish(true);updateButtons();if(changed)changed();}
     void updateButtons(){add->setEnabled(sessionActive&&selectedKey&&editingActiveGame());remove->setEnabled(table->rowCount()>0);save->setEnabled(dirty&&!editingPath.isEmpty());enabled->setEnabled(!editingPath.isEmpty());preview->setEnabled(sessionActive&&editingActiveGame());table->setEnabled(!editingPath.isEmpty());syncSelected();}
     void setSelectedNumber(int column,double v){if(changing||syncing)return;const int row=table->currentRow();if(row>=0)qobject_cast<QDoubleSpinBox*>(table->cellWidget(row,column))->setValue(v);}
     void syncSelected(){
@@ -156,10 +186,17 @@ private:
         hint->setText(valid?tr("HUD is a fixed screen; Background stays behind geometry. World depth 1.50 m means zero extra offset. A Shader group rule may also match room/background images: prefer Material or Draw element for a narrow edit."):tr("Select a rule to change its class and placement."));VRNumericControls::SyncReset(sizeSlider);VRNumericControls::SyncReset(depthSlider);syncing=false;
     }
     void refreshFileChoices(){
-        changing=true;const QSignalBlocker blocked(files);files->clear();const QDir dir(directory);for(const auto&name:dir.entryList({"*.rmgxr-hunter.csv"},QDir::Files,QDir::Name))files->addItem(name.left(name.size()-QStringLiteral(".rmgxr-hunter.csv").size()),normalPath(dir.absoluteFilePath(name)));
+        initialized=true;
+        const QSignalBlocker blocked(files);
+        files->clear();
+        if(scoped()){
+            if(!scopedKey->isEmpty())files->addItem(*scopedKey,gamePath());
+            return;
+        }
+        const QDir dir(directory);for(const auto&name:dir.entryList({"*.rmgxr-hunter.csv"},QDir::Files,QDir::Name))files->addItem(name.left(name.size()-QStringLiteral(".rmgxr-hunter.csv").size()),normalPath(dir.absoluteFilePath(name)));
         for(auto it=parked.cbegin();it!=parked.cend();++it)if(files->findData(it.key())<0)files->addItem(QFileInfo(it.key()).completeBaseName()+tr(" (unsaved)"),it.key());
         if(!activePath.isEmpty()&&files->findData(activePath)<0)files->addItem(activeGame,activePath);
-        files->setCurrentIndex(files->findData(editingPath));changing=false;
+        files->setCurrentIndex(files->findData(editingPath));
     }
     void refreshFiles(){
         refreshFileChoices();int index=files->findData(editingPath);if(index<0)index=files->findData(activePath);if(index<0&&files->count())index=0;
@@ -168,11 +205,18 @@ private:
     }
     bool read(const QString&path,Profile&result){QFile f(path);if(!f.open(QIODevice::ReadOnly)){status->setText(tr("Could not read profile: %1").arg(f.errorString()));return false;}if(f.size()>4*1024*1024){status->setText(tr("Profile is too large."));return false;}std::istringstream input(f.readAll().toStdString());std::string reason;if(!rmgxr::hunter_profile::Read(input,result,reason)){status->setText(tr("Draft preserved: %1").arg(QString::fromStdString(reason)));return false;}return true;}
     void load(QString path,bool apply){
+        if(scoped()&&normalPath(path)!=gamePath())return;
         path=normalPath(path);Profile p;const auto savedDraft=parked.constFind(path);const bool restore=savedDraft!=parked.cend();if(restore)p=savedDraft->profile;
         if(!restore&&!path.isEmpty()&&QFileInfo::exists(path)&&!read(path,p)){const QSignalBlocker blocked(files);files->setCurrentIndex(files->findData(editingPath));return;}
         // Discarding the active draft while selecting an offline file also restores its saved live state.
         if(dirty&&editingActiveGame()&&path!=editingPath){Profile old;if(!QFileInfo::exists(editingPath)||read(editingPath,old)){const auto keep=profile;profile=std::move(old);publish(false);profile=keep;}}
-        editingPath=path;profile=std::move(p);dirty=restore;baselineHash=restore?savedDraft->baseline:fileHash(path);parked.remove(path);location->setText(path);render();status->setText(path.isEmpty()?tr("Start a game or select a saved profile."):tr("Shared draft loaded. Changes preview live; Save is explicit."));updateButtons();if(restore)status->setText(tr("Unsaved draft restored for this game. Save is explicit."));if(apply)publish(dirty);if(changed)changed();
+        editingPath=path;profile=std::move(p);dirty=restore;baselineHash=restore?savedDraft->baseline:fileHash(path);parked.remove(path);location->setText(path);render();
+        if(restore)status->setText(tr("Unsaved draft restored for this game. Save is explicit."));
+        else if(scoped()&&path.isEmpty())status->setText(tr("No game profile is available for this ROM."));
+        else if(scoped()&&!QFileInfo::exists(path))status->setText(tr("No saved rules for this game. Start it to find and add rules."));
+        else if(scoped())status->setText(tr("Only this game's rules are shown. Save to keep your edits."));
+        else status->setText(path.isEmpty()?tr("Start a game or select a saved profile."):tr("Shared draft loaded. Changes preview live; Save is explicit."));
+        updateButtons();if(apply)publish(dirty);if(changed)changed();
     }
     void render(int selected=-1){
         changing=true;for(int row=0;row<table->rowCount();++row)for(int col:{2,4,5,6})if(auto*w=table->cellWidget(row,col))w->hide();const QSignalBlocker blocked(table),check(enabled);enabled->setChecked(profile.enabled);table->setRowCount(int(profile.rules.size()));

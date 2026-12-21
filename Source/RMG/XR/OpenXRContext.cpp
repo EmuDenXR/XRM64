@@ -29,6 +29,7 @@
 #include <RMG-Core/Settings.hpp>
 
 
+#include <QCoreApplication>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
 #include <QSurfaceFormat>
@@ -57,9 +58,13 @@
 #include "QuestControllerActions.hpp"
 #include "QuestBindingStorage.hpp"
 #include "QuestResize.hpp"
+#include "QuestGameProfile.hpp"
+#include <memory>
+#include "PaperBattleLayout.hpp"
+#include "PaperBattleProfile.hpp"
 #include "QuestControlsResetGesture.hpp"
 #include "QuestDpadToggleGesture.hpp"
-#include "QuestWorldGrab.hpp"
+#include "QuestLinkedGrab.hpp"
 #include "FixedWorldInput.hpp"
 #include "MixedRealityKeyEdges.hpp"
 #include <mutex>
@@ -113,13 +118,14 @@ std::atomic<std::uint64_t> g_controlsResetRequests{0};
 std::atomic<bool> g_mrEdgeCaptureRequested{false};
 std::mutex g_questSizingMutex;
 XR::QuestSizing g_questSizing;
+std::atomic<std::uint64_t> g_quickSettingsRevision{0},g_quickSavedRevision{0};
 std::array<float,3> g_liveHudRotation{};
 std::array<float,3> g_liveBackgroundRotation{};
 bool g_liveHudRotationReady=false;
 std::atomic<std::uint64_t> g_questSizingEpoch{0};
 void InvalidateQuestSizingLocked(){g_questSizing={};g_questSizingEpoch.fetch_add(1);}
 void InvalidateQuestSizing(){std::lock_guard<std::mutex>lock(g_questSizingMutex);InvalidateQuestSizingLocked();}
-std::atomic<int> g_liveMrMode{0};std::atomic<bool>g_liveMrHideBackdrop{true};
+std::atomic<int> g_liveMrMode{0};std::atomic<bool>g_liveMrHideBackdrop{true},g_liveHideSky{false};
 std::atomic<std::uint32_t> g_liveMrKeyRgb{rmgxr::mixed_reality::DefaultKeyRgb};
 std::atomic<int> g_liveDesktopDisplay{0};
 std::atomic<float> g_liveSbsSize{1},g_liveSbsDepth{1},g_liveSbsConvergence{2.5f};
@@ -156,6 +162,25 @@ void LogWarning(const std::string& message)
 void LogError(const std::string& message)
 {
     CoreAddCallbackMessage(CoreDebugMessageType::Error, "XRM64: " + message);
+}
+
+// Capture the ROM identity and the accepted pose now. Settings writes run
+// on the UI thread, outside the render loop and its sizing mutex.
+void QueuePaperBattleSave(const std::string& section,const XR::quest::ResizeSizes& sizes)
+{
+    auto* app=QCoreApplication::instance();
+    if(section.empty() || !app || !QMetaObject::invokeMethod(app,[section,sizes]{
+        using namespace XR::quest::battle_profile;
+        const auto value=Encode(sizes);
+        if(value.empty() || !CoreSettingsSetValue(SettingsID::GUI_XR_PaperBattleLayout,section,value) ||
+           !CoreSettingsSaveSection(section)){
+            LogError("Paper Mario Tabletop: could not save battle layout to game profile.");
+            return;
+        }
+        LogInfo("Paper Mario Tabletop: battle layout saved to game profile.");
+    },Qt::QueuedConnection)){
+        LogError("Paper Mario Tabletop: could not queue battle layout save.");
+    }
 }
 
 using Matrix4 = std::array<float, 16>;
@@ -278,6 +303,12 @@ void SetLiveLayerRotations(const std::array<float, 3>& hud, const std::array<flo
     g_liveBackgroundRotation = background;
     g_liveHudRotationReady = true;
 }
+quest::QuickSettings quest::LiveQuickSettings(){
+    return {g_liveMrMode.load(),g_liveMrHideBackdrop.load(),g_liveGameCameraLock.load(),
+            g_liveStereoWindow.load()!=0,g_liveStereoWindowDepth.load(),g_liveHudPlacement.load(),
+            g_liveBackgroundPlacement.load(),g_quickSettingsRevision.load(),g_quickSavedRevision.load(),
+            g_liveBackgroundParallax.load(),g_liveBackgroundCopies.load(),g_liveHideSky.load()};
+}
 void SetLiveMixedReality(int mode,bool hideBackdrop,int keyRgb){
     g_liveMrKeyRgb.store(rmgxr::mixed_reality::KeyRgb(keyRgb));
     g_liveMrHideBackdrop.store(hideBackdrop);
@@ -298,7 +329,7 @@ int TakeLiveModeRequest(){return rmgxr::live_mode::Take();}
 void SetLiveStandaloneSbs(float size,float depth,float convergence){g_liveSbsSize.store(std::clamp(size,.25f,2.f));g_liveSbsDepth.store(std::clamp(depth,0.f,2.f));g_liveSbsConvergence.store(std::clamp(convergence,.25f,20.f));}
 void SetLiveDesktopDisplay(int mode){g_liveDesktopDisplay.store(mode==2?1:std::clamp(mode,0,3),std::memory_order_relaxed);}
 
-void SetLiveGameCameraLock(int mode){g_liveGameCameraLock=std::clamp(mode,0,rmgxr::camera_lock::FollowYaw);}
+void SetLiveGameCameraLock(int mode){g_liveGameCameraLock=std::clamp(mode,0,rmgxr::paper_tabletop::Hybrid);}
 void RequestControlsReset(){CoreXRInputSetCameraBasis(false,1,0,0,1);CoreXRInputClear();g_controlsResetRequests.fetch_add(1);}
 bool RequestMrEdgeCapture(){
     const char* path=std::getenv("XRM64_MR_EDGE_CAPTURE_DIR");
@@ -412,10 +443,13 @@ struct OpenXRContext::Impl
     };
     quest::Actions questActions;
     bool questInputActive=false;
-    quest::DpadToggleGesture questDpadToggle;quest::ControlsResetGesture questControlsReset;quest::WorldGrab questWorldGrab;quest::HudGrab questHudGrab,questBackgroundGrab;quest::Resize questResize;bool questHandsTracked=false;
+    quest::DpadToggleGesture questDpadToggle;quest::ControlsResetGesture questControlsReset;quest::LinkedGrab questLinkedGrab;
+    quest::WorldGrab questWorldGrab;quest::HudGrab questHudGrab,questBackgroundGrab;quest::Resize questResize;bool questHandsTracked=false;
+    std::string gameProfileSection;
     std::uint64_t questSizingEpoch=0,questSizingRevision=0;
     XrSwapchain resizeSwapchain=XR_NULL_HANDLE;std::vector<XrSwapchainImageOpenGLKHR>resizeImages;
     int64_t resizeFormat=GL_RGBA8;bool resizePanelFailed=false;unsigned resizeMaxLayers=0;
+#include "QuestQuickFrame.inl"
 #include "QuestResizeFrame.inl"
 
     XrSessionState sessionState = XR_SESSION_STATE_UNKNOWN;
@@ -3242,6 +3276,15 @@ void main()
 
         const bool active=questActions.Poll(!exitRequested&&sessionRunning&&sessionState==XR_SESSION_STATE_FOCUSED);
         if(active!=questInputActive){questInputActive=active;LogInfo(active?"QUEST-INPUT tracking active":"QUEST-INPUT released / focus or controller inactive");}
+        PollQuestSave();
+        if(quickMenu.Active() && directBattleScene!=quickMenu.Battle() &&
+           quickMenu.Status()!=SaveState::Pending){
+            ApplyQuickSettings(quickMenu.Cancel(true));
+        }
+        if((questResize.Target() || quickMenu.Active()) && directBattleScene==paperBattle.active){
+            ApplyQuickSettings(quickMenu.Step(questActions.Raw(),active && questResize.Target()!=0,
+                                              SceneOptions(),directSizing,directBattleScene));
+        }
         if(!active){questResize.Reset();questActions.SetEditing(false);std::lock_guard<std::mutex>lock(g_questSizingMutex);
             if(g_questSizing.revision&&g_questSizing.target){g_questSizing.target=0;g_questSizing.dragging=false;g_questSizing.revision=++questSizingRevision;}}
         return !exitRequested;
@@ -3811,6 +3854,7 @@ void main()
             copyFramebuffer = 0;
         }
 
+        CancelQuickSettings();
         questActions.DestroySpaces();questResize.Reset();InvalidateQuestSizing();
         ::rmgxr::async_xr::Presenter::Binding teardown(xrPresenter.context);
         if(resizeSwapchain){xrDestroySwapchain(resizeSwapchain);resizeSwapchain=XR_NULL_HANDLE;}resizeImages.clear();resizePanelFailed=false;
@@ -3947,6 +3991,29 @@ bool OpenXRContext::InitializeWithTiming(QOpenGLContext* openGLContext, QWindow*
         (romHeader.GameID.compare(0,3,"NSM")==0&&romHeader.Name.compare(0,14,"SUPER MARIO 64")==0));
     impl->directPaperMarioSupported=hasRomHeader&&
         rmgxr::paper_tabletop::Supported(romHeader.CRC1,romHeader.CRC2);
+    // Capture the game profile once per ROM. Switching XR backends must
+    // preserve the live pose even if a queued save is still pending.
+    if(impl->gameProfileSection.empty() && CoreHasRomOpen()){
+        CoreRomSettings game;
+        if(CoreGetCurrentRomSettings(game) && !game.MD5.empty()){
+            using namespace quest::battle_profile;
+            auto& section=impl->gameProfileSection;
+            section=RMGVRSettings::ProfileSection(game.MD5);
+            if(impl->directPaperMarioSupported && CoreSettingsKeyExists(section,OptionsKey)){
+                impl->paperBattle.hasOptions=DecodeOptions(
+                    CoreSettingsGetStringValue(SettingsID::GUI_XR_PaperBattleOptions,section),impl->paperBattle.options);
+            }
+            if(impl->directPaperMarioSupported && CoreSettingsKeyExists(section,Key)){
+                quest::ResizeSizes saved;
+                if(Decode(CoreSettingsGetStringValue(SettingsID::GUI_XR_PaperBattleLayout,section),saved)){
+                    impl->paperBattle.Keep(saved);
+                    LogInfo("Paper Mario Tabletop: battle layout loaded from game profile.");
+                }else{
+                    LogWarning("Paper Mario Tabletop: invalid battle layout. Using automatic fit.");
+                }
+            }
+        }
+    }
     // Ogre Battle 64 USA 1.0 composites its painted room, actors and dialogue
     // in source-camera coordinates. Independent reprojection separates them.
     impl->standaloneSourceFraming=impl->standaloneSbs&&hasRomHeader&&
@@ -3996,7 +4063,9 @@ bool OpenXRContext::InitializeWithTiming(QOpenGLContext* openGLContext, QWindow*
             return std::isfinite(value)?std::clamp(value,-180.f,180.f):0.f;
         };
         const std::array<float,3> rotation{angle(SettingsID::GUI_XR_HudYaw),angle(SettingsID::GUI_XR_HudPitch),angle(SettingsID::GUI_XR_HudRoll)};
+        const std::array<float,3> backdropRotation{angle(SettingsID::GUI_XR_BackgroundYaw),angle(SettingsID::GUI_XR_BackgroundPitch),angle(SettingsID::GUI_XR_BackgroundRoll)};
         std::lock_guard<std::mutex> lock(g_questSizingMutex);
+        g_liveBackgroundRotation=backdropRotation;
         g_liveHudRotation=rotation;
         g_liveHudRotationReady=true;
     }
@@ -4056,6 +4125,13 @@ void OpenXRContext::Shutdown()
 }
 
 void OpenXRContext::ResetLiveSettings(){
+    impl->paperBattle={};
+    impl->directBattleScene=false;
+    impl->quickPosePending=false;
+    impl->gameProfileSection.clear();
+    impl->pendingQuestSave.reset();
+    g_quickSavedRevision=0;
+    g_quickSettingsRevision=0;
     impl->liveSessionSettings.Reset();
     // A ROM starts on the desktop until the requested backend succeeds.
     rmgxr::live_mode::active.store(0,std::memory_order_release);
@@ -4064,8 +4140,10 @@ void OpenXRContext::ResetLiveSettings(){
     SetLiveStereoWindow(RMGVRSettings::Int(SettingsID::GUI_XR_StereoWindow)!=0,
         RMGVRSettings::Float(SettingsID::GUI_XR_StereoWindowDepth));
     SetLiveGameCameraLock(RMGVRSettings::Int(SettingsID::GUI_XR_GameCameraLock));
-    SetLiveMixedReality(CoreSettingsGetIntValue(SettingsID::GUI_XR_MixedReality),
-        CoreSettingsGetBoolValue(SettingsID::GUI_XR_MRHideBackdrop),CoreSettingsGetIntValue(SettingsID::GUI_XR_MRKeyRgb));
+    const auto profile=RMGVRSettings::ActiveProfile();
+    g_liveHideSky=!profile.empty() && CoreSettingsGetBoolValue(SettingsID::GUI_XR_HideSky,profile);
+    SetLiveMixedReality(RMGVRSettings::MixedReality(profile),RMGVRSettings::HideBackdrop(profile),
+        CoreSettingsGetIntValue(SettingsID::GUI_XR_MRKeyRgb));
     std::lock_guard<std::mutex> lock(g_questSizingMutex);
     InvalidateQuestSizingLocked();
     g_liveHudRotation={};

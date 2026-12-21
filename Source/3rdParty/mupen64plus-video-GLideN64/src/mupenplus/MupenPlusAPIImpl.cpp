@@ -2,6 +2,7 @@
 #include "../PluginAPI.h"
 #include "../GLideN64.h"
 #include "../Config.h"
+#include "../TextureFilterHandler.h"
 #include <DisplayWindow.h>
 
 #ifdef OS_WINDOWS
@@ -129,6 +130,8 @@ m64p_error PluginAPI::PluginShutdown()
 	delete m_pRspThread;
 	m_pRspThread = nullptr;
 #endif
+	// Release the texture filter before its static scratch buffers are destroyed.
+	TFH.shutdown();
 	return M64ERR_SUCCESS;
 }
 

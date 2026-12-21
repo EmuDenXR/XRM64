@@ -1,11 +1,57 @@
 #include "RMGXRHunterProfile.h"
 #include "RMGXRInspectorRoutes.h"
 #include "RMGXRHunterDraft.h"
+#include "Graphics/OpenGLContext/RMGXRPaperTabletopHide.h"
 #include <deque>
 #include <cassert>
 #include <iostream>
 using namespace rmgxr::hunter_profile;
+
+static void testPaperTabletopHide(){
+    std::istringstream csv(
+        "# rmgxr-hunter-profile enabled=0\n"
+        "schema,scope,key,mode,distance,scale,offset_x,offset_y,opacity,enabled,label\n"
+        "1.06B,0,00b11654ed68cf48,6,1.5,1,0,0,1,1,\"hud group\"\n");
+    Profile saved;
+    std::string error;
+    assert(Read(csv,saved,error) && saved.rules.size()==1);
+    const auto& panel=saved.rules.front();
+    assert(panel.scope==RMGXR_HUNTER_SCOPE_PIPELINE && !ActiveSkip(panel,saved.enabled,false));
+    constexpr auto rom=rmgxr::paper_dialogue::UsRom;
+    rmgxr::paper_tabletop::CameraPolicy policy;
+    assert(!policy.Hide(panel.key));
+    assert(policy.Select(3,rom) && policy.Hide(panel.key));
+    assert(!policy.Select(3,rom) && policy.Hide(panel.key));
+    assert(policy.Select(5,rom) && policy.hybrid && policy.Hide(panel.key));
+    // Reuse the actual game pipeline. Every margin has to reach the shared
+    // color buffer even when the headset's tabletop omits it.
+    for (unsigned edge=0; edge<4; ++edge) {
+        assert(rmgxr::manual_draw::Route(false,policy.Hide(panel.key)) == RMGXR_HUNTER_DRAW_DEFAULT);
+        rmgxr::inspector::RouteScope border;
+        assert(rmgxr::manual_draw::current.sourceOnly);
+        { rmgxr::inspector::RouteScope nested; assert(!rmgxr::manual_draw::current.sourceOnly); }
+        assert(rmgxr::manual_draw::current.sourceOnly);
+    }
+    assert(!rmgxr::manual_draw::current.sourceOnly);
+    assert(rmgxr::manual_draw::Route(true,policy.Hide(panel.key)) == RMGXR_HUNTER_DRAW_SKIP);
+    { rmgxr::inspector::RouteScope skip; assert(!rmgxr::manual_draw::current.sourceOnly); }
+    assert(rmgxr::manual_draw::Route(false,policy.Hide(panel.key,true)) == RMGXR_HUNTER_DRAW_DEFAULT);
+    { rmgxr::inspector::RouteScope manual; assert(!rmgxr::manual_draw::current.sourceOnly); }
+    assert(!policy.Select(5,rom) && !policy.Hide(panel.key,true));
+    assert(policy.Select(5,rom+1) && !policy.hybrid && !policy.Hide(panel.key));
+    assert(policy.Select(5,rom) && policy.hybrid);
+    assert(policy.Select(3,rom) && !policy.hybrid && policy.Hide(panel.key));
+    assert(!policy.Hide(panel.key+1) && !policy.Hide(panel.key,true));
+    for(unsigned mode : {0u,1u,2u,4u}){
+        assert(policy.Select(mode,rom) && !policy.Hide(panel.key));
+        assert(policy.Select(3,rom) && policy.Hide(panel.key));
+    }
+    assert(policy.Select(3,rom+1) && !policy.Hide(panel.key));
+    assert(!saved.enabled && ActiveSkip(panel,true,false));
+}
+
 int main(){
+ testPaperTabletopHide();
  Profile p;p.enabled=true;Rule rule;rule.scope=1;rule.key=0x123456789abcdef0ULL;rule.mode=6;rule.label="Sky, with \"notes\" / "+std::string(u8"سما");p.rules.push_back(rule);
  std::ostringstream out;assert(Write(out,p));std::istringstream in(out.str());Profile loaded;std::string error;assert(Read(in,loaded,error));assert(loaded.enabled&&loaded.rules.size()==1&&loaded.rules[0].label==rule.label&&loaded.rules[0].key==rule.key);
  assert(ActiveSkip(loaded.rules[0],true,false));assert(ActiveSkip(loaded.rules[0],false,true));assert(!ActiveSkip(loaded.rules[0],false,false));loaded.rules[0].enabled=false;assert(!ActiveSkip(loaded.rules[0],true,true));

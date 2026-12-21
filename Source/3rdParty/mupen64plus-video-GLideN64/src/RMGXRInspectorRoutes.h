@@ -13,7 +13,7 @@ enum class Reason : unsigned {
     Veil, Hud, WorldOnlyUnclassified, Disabled, TargetsUnavailable,
     ClearUnavailable, NativeProjectionRejected, StereoCallbacks, ProjectionUnavailable,
     LateFullscreen, BackgroundAfterWorld, BackgroundProjectionUnavailable,
-    BackgroundShaderUnavailable, BackgroundTransformUnavailable, HudShaderUnavailable, AuxiliaryTarget, SourceColorIdentity, CpuRasterCanvas, CachedDepthImage, PreparationClear, CoordinateBank, EyeFrustumCull, Count
+    BackgroundShaderUnavailable, BackgroundTransformUnavailable, HudShaderUnavailable, AuxiliaryTarget, SourceColorIdentity, CpuRasterCanvas, CachedDepthImage, PreparationClear, CoordinateBank, EyeFrustumCull, PaperOffstageActor, PaperBorder, Count
 };
 enum class Cover : unsigned { Unobserved, Extended, InvalidDomain, SourceScissor, RuntimePlane, ShaderUnavailable, AuthoredRaster, GradientSphere, CylindricalSprites, StableSkySprite, SparseSphere, RasterPanorama, FlatRepeat };
 struct RouteOutcome {
@@ -81,7 +81,7 @@ inline const char* ReasonName(unsigned reason){
         "veil","hud","world-only-unclassified","disabled","targets-unavailable","clear-unavailable",
         "native-projection-rejected","stereo-callbacks","projection-unavailable","late-fullscreen",
         "background-after-world","background-projection-unavailable","background-shader-unavailable",
-        "background-transform-unavailable","hud-shader-unavailable","auxiliary-target-source-only","source-color-identity","cpu-raster-canvas-source","cached-color-depth-image","preparation-color-clear-source-only","coordinate-bank-normalized","outside-expanded-eye-frustum"};
+        "background-transform-unavailable","hud-shader-unavailable","auxiliary-target-source-only","source-color-identity","cpu-raster-canvas-source","cached-color-depth-image","preparation-color-clear-source-only","coordinate-bank-normalized","outside-expanded-eye-frustum","paper-offstage-actor","paper-border-source-only"};
     static_assert(sizeof(names)/sizeof(*names)==unsigned(Reason::Count));
     static_assert(unsigned(Reason::Count)<=32);
     return reason<unsigned(Reason::Count)?names[reason]:"unknown";

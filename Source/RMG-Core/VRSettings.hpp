@@ -22,6 +22,19 @@ inline int Int(SettingsID id) {
     const auto profile=ActiveProfile();
     return profile.empty()?CoreSettingsGetIntValue(id):CoreSettingsGetIntValue(id,profile);
 }
+// Profiles created before headset saving inherited both options from global VR.
+// A stored false/zero is an explicit choice, not a missing setting.
+inline int MixedReality(const std::string& profile) {
+    const auto id = SettingsID::GUI_XR_MixedReality;
+    const int mode = !profile.empty() && CoreSettingsKeyExists(profile, "MixedReality")
+        ? CoreSettingsGetIntValue(id, profile) : CoreSettingsGetIntValue(id);
+    return std::clamp(mode, 0, 2);
+}
+inline bool HideBackdrop(const std::string& profile) {
+    const auto id = SettingsID::GUI_XR_MRHideBackdrop;
+    return !profile.empty() && CoreSettingsKeyExists(profile, "MRHideBackdrop")
+        ? CoreSettingsGetBoolValue(id, profile) : CoreSettingsGetBoolValue(id);
+}
 inline constexpr char ResolutionScaleKey[] = "ResolutionScalePercent";
 inline constexpr int DefaultResolutionScale = 100;
 inline constexpr int MinResolutionScale = 50;

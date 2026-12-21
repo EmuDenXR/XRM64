@@ -32,8 +32,10 @@ int main(int argc,char**argv){
  const auto old=qgetenv("RMG_XR_DIRECT_EYES");const bool present=qEnvironmentVariableIsSet("RMG_XR_DIRECT_EYES");XR::StandaloneSbsEnvironment env;env.Begin(true);assert(qgetenv("RMG_XR_DIRECT_EYES")=="1"&&qgetenv("RMG_XR_LEGACY_2D")=="0");env.End();assert(qgetenv("RMG_XR_DIRECT_EYES")==old&&qEnvironmentVariableIsSet("RMG_XR_DIRECT_EYES")==present);
  for(int mode:{7,2,7,0}){env.End();env.Begin(mode==7||mode==2);if(mode)assert(qgetenv("RMG_XR_DIRECT_EYES")=="1"&&qgetenv("RMG_XR_NATIVE_CAMERA")=="1");}env.End();assert(qgetenv("RMG_XR_DIRECT_EYES")==old&&qEnvironmentVariableIsSet("RMG_XR_DIRECT_EYES")==present);
  QGuiApplication app(argc,argv);QSurfaceFormat f;f.setVersion(3,3);f.setProfile(QSurfaceFormat::CoreProfile);QOffscreenSurface surface;surface.setFormat(f);surface.create();QOpenGLContext context;context.setFormat(f);assert(context.create()&&context.makeCurrent(&surface));auto*g=context.extraFunctions();g->initializeOpenGLFunctions();
+ g_liveGameCameraLock=5;
  Host host;host.standaloneSbs=true;host.directSetWindowPresentation=SetWindow;rmgxr::stereo_window::Set(1,4);host.SyncStereoWindowPresentation();assert(!rmgxr::stereo_window::Enabled()&&g_liveStereoWindow==1);host.glContext=&context;host.gl=g;RMGXRDirectEyeFrame frame;frame.requestHud=1;assert(host.BeginStandalone(&frame));const auto serial=frame.serial;const auto first=host.directNativeProjection;assert(!host.directStereoWindow&&!rmgxr::stereo_window::Enabled());
- g_liveSbsDepth=2;RMGXRDirectEyeFrame again;assert(host.BeginStandalone(&again)&&again.serial==serial&&host.directNativeProjection==first); // both eyes share frozen source-frame parameters
+ assert(frame.gameCameraLock==5);g_liveGameCameraLock=3;
+ g_liveSbsDepth=2;RMGXRDirectEyeFrame again;assert(host.BeginStandalone(&again)&&again.serial==serial&&again.gameCameraLock==5&&host.directNativeProjection==first); // both eyes share frozen source-frame parameters
  auto clear=[&](GLuint fbo,float r,float b,float a){g->glBindFramebuffer(GL_FRAMEBUFFER,fbo);g->glDisable(GL_SCISSOR_TEST);g->glColorMask(1,1,1,1);g->glClearColor(r,0,b,a);g->glClear(GL_COLOR_BUFFER_BIT);};
  clear(frame.framebuffer[0],1,0,1);clear(frame.framebuffer[1],0,1,1);clear(frame.hudFramebuffer,0,0,0);
  GLuint output=0,texture=0;g->glGenFramebuffers(1,&output);g->glGenTextures(1,&texture);g->glBindTexture(GL_TEXTURE_2D,texture);g->glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,256,192,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);g->glBindFramebuffer(GL_FRAMEBUFFER,output);g->glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);g->glViewport(0,0,256,192);
@@ -64,7 +66,7 @@ int main(int argc,char**argv){
  }
  QWindow drawable;drawable.resize(640,360);host.window=&drawable;g->glViewport(37,41,200,100);const auto box=host.StandaloneOutputRect();assert(box.x==0&&box.y==0&&box.w==int(std::lround(640*drawable.devicePixelRatio()))&&box.h==int(std::lround(360*drawable.devicePixelRatio())));host.window=nullptr;
  std::cout<<"Half-SBS alignment GPU PASS: "<<alignmentCases<<" wide/4:3/portrait/ultrawide + 25..200% zoom cases retain both physical half centers; inset viewport and drawable pixel ratio isolated\n";
- assert(host.BeginStandalone(&again)&&again.serial==serial+1&&host.directNativeProjection!=first);
+ assert(host.BeginStandalone(&again)&&again.serial==serial+1&&again.gameCameraLock==3&&host.directNativeProjection!=first);
  host.directDesktopMirror.Destroy(g);host.DestroyStandalone();g->glDeleteFramebuffers(2,host.directFbo.data());g->glDeleteRenderbuffers(2,host.directDepth.data());g->glDeleteFramebuffers(1,&host.directHudFbo);g->glDeleteRenderbuffers(1,&host.directHudDepth);assert(g->glGetError()==GL_NO_ERROR);
  // Session switching must mask saved XR window settings only for desktop SBS.
  host.standaloneSbs=false;host.SyncStereoWindowPresentation();assert(host.directStereoWindow&&rmgxr::stereo_window::Enabled()&&rmgxr::stereo_window::Strength()==4&&g_liveStereoWindow==1);

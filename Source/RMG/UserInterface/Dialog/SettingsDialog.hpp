@@ -97,7 +97,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     int initialMrMode=0;bool initialMrHide=true;
     int initialMrKeyRgb=0xff00ff,xrMrKeyRgb=0xff00ff;
     void syncQuestSizing(bool initial=false);
-    std::uint64_t questSizingSeen=0;
+    std::uint64_t questSizingSeen=0,questQuickSeen=0,questQuickSavedSeen=0;
     void setupStandaloneSbs();
     void setupVRNumericControls();
     void setupStereoWindow();void previewStereoWindow();

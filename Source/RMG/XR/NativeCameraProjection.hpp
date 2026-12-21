@@ -62,9 +62,10 @@ inline bool BuildAnchoredPlane(const std::array<XrView,2>&views,const XrPosef&an
 }
 // Source-camera stereo window: scale changes width, placement changes pose.
 // Keep its base viewing distance independent of world scaling.
+inline constexpr float StereoWindowDistance=2.5f;
 inline bool BuildStereoWindow(const std::array<XrView,2>&views,const XrPosef&anchor,WorldPlacement placement,std::array<Matrix,2>&output){
  const auto p=ClampWorld(placement);auto pose=p;pose.scale=1;
- return BuildAnchoredPlane(views,PlaceWorld(anchor,pose),2.f*p.scale,2.5f,output);
+ return BuildAnchoredPlane(views,PlaceWorld(anchor,pose),2.f*p.scale,StereoWindowDistance,output);
 }
 // Independent width/height with HUD-style screen-axis offsets. Anchor is either
 // the current predicted head or the recentered fixed-room origin.

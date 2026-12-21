@@ -1,4 +1,5 @@
 #include "RMGXRNativeEyeCull.h"
+#include "RMGXRPaperActors.h"
 #include <cassert>
 #include <iostream>
 #include <random>
@@ -14,7 +15,84 @@ bool clipped(const SPVertex*v,const Matrix&m){
   for(unsigned i=0;i<p.size();++i){auto a=p[i],b=p[(i+1)%p.size()];double da=distance(a),db=distance(b);if(da>=0)out.push_back(a);if((da>=0)!=(db>=0)){double t=da/(da-db);std::array<double,4>q{};for(int k=0;k<4;++k)q[k]=a[k]+t*(b[k]-a[k]);out.push_back(q);}}p=std::move(out);
  }return p.empty();
 }
-int main(){using namespace rmgxr::eye_cull;std::array<Matrix,2>m{identity(),identity()};assert((Visible(m)==std::array<bool,2>{true,true}));
+static void testPaperActors()
+{
+ using rmgxr::paper_tabletop::OffstageActor;
+ using rmgxr::eye_cull::Scope;
+ using rmgxr::eye_cull::current;
+ float height=510.f;
+ const auto actor=[&] {return OffstageActor(0x8acff00551238ULL,0x38fffffffffcf279ULL,0x200005,height);};
+ const auto shadow=[&] {return OffstageActor(0x82cff00504f50ULL,0x38ffb3ffff2fffffULL,5,height);};
+ assert(!actor());
+ SPVertex v[4]{};
+ unsigned short indices[]{0,1,2,0,3,1};
+ Params p{v,4,indices,6,0x1403};
+ // The departure over Goomba Village, before the eye transform.
+ const float xyw[][3]={{-2280,2287,476},{-2071,2158,478},{-2071,2287,476},{-2280,2158,478}};
+ for(unsigned i=0;i<4;++i){v[i].x=xyw[i][0];v[i].y=xyw[i][1];v[i].w=xyw[i][2];}
+ Scope scope(p);
+ assert(actor() && shadow());
+ // Isolated US guest state with Luigi first, then Parakarry. The carrier
+ // and his displaced shadow must disappear together at either endpoint.
+ using namespace rmgxr::paper_tabletop;
+ using namespace rmgxr::paper_dialogue;
+ std::vector<std::uint8_t> ram(4*1024*1024);
+ Memory mem{ram.data(),unsigned(ram.size())};
+ auto put=[&](unsigned address,auto value){static_assert(sizeof(value)==4);std::memcpy(ram.data()+(address-0x80000000u),&value,4);};
+ put(RoomCamera::GameStatus+0x8c,11u<<16);
+ put(CurrentGameMode,7u<<16);
+ constexpr unsigned luigi=0x80311000u,postman=0x80317510u;
+ put(MailCarrier::WorldNpcList,luigi);put(luigi,1u);put(luigi+0xa4,1u<<24);
+ put(MailCarrier::WorldNpcList+4,postman);put(postman,1u);
+ MailCarrier carrier;
+ auto move=[&](float x,float y,float z){
+  put(postman+0x38,x);put(postman+0x3c,y);put(postman+0x40,z);carrier.Update(mem);
+ };
+ auto part=[&](Position at,float delta=0.f) {
+  return OffstageActor(0x8acff00551238ULL,0x38fffffffffcf279ULL,0x200005,delta,current,&carrier,at.data());
+ };
+ auto floorShadow=[&](Position at) {
+  return OffstageActor(0x82cff00504f50ULL,0x38ffb3ffff2fffffULL,5,-30.f,current,&carrier,at.data());
+ };
+ move(720,220,-150);
+ assert(part({720,220,-150},190) && floorShadow({720,0,-150}));
+ put(CurrentGameMode,4u<<16);
+ move(361,254,56);
+ assert(!part({360,260,60},230) && !floorShadow({361,0,56}));
+ move(430,20,-165);
+ assert(!part({430,20,-165}) && !floorShadow({430,0,-165}));
+ move(360,260,60);
+ assert(part({354.3f,279.3f,57.9f}) && part({359.3f,260,60}) && part({369.3f,277.9f,62.1f}));
+ assert(floorShadow({360,0,60}) && !floorShadow({355,0,60}) && !part({360,0,60}));
+ assert(!part({70,30,-110}) && !part({106,30,-110}));
+ put(CurrentGameMode,5u<<16);put(RoomCamera::GameStatus+0x8c,3u);
+ carrier.Update(mem);assert(floorShadow({360,0,60}));
+ put(RoomCamera::TransitionStage,2u<<16);carrier.Update(mem);assert(!carrier.present);
+ put(CurrentGameMode,4u<<16);put(RoomCamera::GameStatus+0x8c,(11u<<16)|4u);
+ carrier.Update(mem);assert(!part({360,260,60}));
+ put(RoomCamera::GameStatus+0x8c,11u<<16);put(MailCarrier::WorldNpcList+4,0x803ffffcu);
+ carrier.Update(mem);assert(!carrier.present);
+ assert(!OffstageActor(0x8acff00551238ULL,0x38fffffffffcf279ULL,5,height));
+ assert(!OffstageActor(0x82cff00504f50ULL,0x38fffffffffcf279ULL,5,height));
+ height=100;assert(!actor());height=-1000;assert(!actor());height=520;
+ v[3].y=1.98f*v[3].w;assert(actor());
+ v[3].y=1.5f*v[3].w;assert(!actor());
+ v[3].y=-3000;assert(!actor());
+ for(auto& vertex:v)vertex.y=0;
+ assert(!actor() && !shadow()); // Legitimate residents beyond the left edge.
+ height=-1000;for(auto& vertex:v)vertex.y=-5000;
+ assert(actor() && shadow());
+ v[3].modify=1;assert(!actor());v[3].modify=0;
+ v[3].w=0;assert(!actor());v[3].w=478;
+ v[3].x=std::numeric_limits<float>::quiet_NaN();assert(!actor());v[3].x=0;
+ indices[4]=4;assert(!actor());indices[4]=3;
+ unsigned char bytes[]{0,1,2,0,3,1};
+ p.elements=bytes;p.elementsType=0x1401;
+ {Scope nested(p);assert(actor());}
+ p.elementsCount=3;
+ {Scope nested(p);assert(!actor());}
+}
+int main(){testPaperActors();using namespace rmgxr::eye_cull;std::array<Matrix,2>m{identity(),identity()};assert((Visible(m)==std::array<bool,2>{true,true}));
  SPVertex v[4]{};for(auto&x:v){x.w=1;x.x=2;}Params p{v,3};
  {Scope scope(p);assert((Visible(m)==std::array<bool,2>{false,false}));
   for(auto&x:v)x.x=1.01f;assert((Visible(m)==std::array<bool,2>{true,true}));

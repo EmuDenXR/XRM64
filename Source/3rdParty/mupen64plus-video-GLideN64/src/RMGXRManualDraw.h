@@ -3,9 +3,15 @@
 #include <array>
 namespace rmgxr::manual_draw {
 struct Parameters { unsigned mode=0;float distance=1.5f,scale=1.f,offsetX=0.f,offsetY=0.f; };
-struct State { bool active=false; Parameters rule{}; };
+struct State { bool active=false; Parameters rule{}; bool sourceOnly=false; };
 inline thread_local State pending{},current{};
 inline void Cancel(){pending={};}
+// A hidden XR border still clears the game's color buffer. Only explicit
+// Hunter exclusions suppress the source draw too. Scope consumes this flag once.
+inline RMGXRHunterDrawRoute Route(bool skip, bool sourceOnly) {
+    pending.sourceOnly=sourceOnly&&!skip;
+    return skip ? RMGXR_HUNTER_DRAW_SKIP : RMGXR_HUNTER_DRAW_DEFAULT;
+}
 inline void Arm(const hunter_profile::Rule&rule){pending={true,{rule.mode,rule.distance,rule.scale,rule.offsetX,rule.offsetY}};}
 class Scope { State previous; public: Scope():previous(current){current=pending;pending={};} ~Scope(){current=previous;} Scope(const Scope&)=delete; Scope&operator=(const Scope&)=delete; };
 inline std::array<float,16> WorldTransform(const Parameters&r,float units){std::array<float,16>m{};m[0]=m[5]=m[10]=r.scale;m[15]=1;m[12]=r.offsetX*units;m[13]=r.offsetY*units;m[14]=-(r.distance-1.5f)*units;return m;}

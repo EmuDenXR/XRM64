@@ -2,6 +2,8 @@
 #include "RMGXRDisplayListCamera.h"
 #include "../../Source/RMG-Core/PaperMarioTabletop.hpp"
 #include "RMGXRPaperDialogue.h"
+#include "RMGXRPaperRoomCamera.h"
+#include "RMGXRPaperRoomSky.h"
 #include "../../Source/RMG/XR/DialogueHudPlacement.hpp"
 #include "RMGXRForcedProjection.h"
 #include "../../Source/RMG/XR/NativeCameraProjection.hpp"
@@ -225,7 +227,7 @@ static void TestFollowYaw(){
     std::array<XrView,2> eyes{};
     for(auto& e:eyes)e.pose.orientation.w=1;
     std::array<float,4> basis{};
-    assert(XR::MarioTabletopInput(eyes,{{0,0,0,1},{}},c,r,basis));
+    assert(XR::CameraRelativeTabletopInput(eyes,{{0,0,0,1},{}},c,r,basis));
     assert(std::abs(basis[0]-1)<.001f&&std::abs(basis[1])<.001f);
    }
   }
@@ -261,8 +263,440 @@ static void TestFollowYaw(){
  assert(lock.InputFrame(c.data(),r.data()));equal(r,shown);
  lock.Policy(1,MarioUs);
  assert(!lock.InputFrame(c.data(),r.data()));
+
+ // Paper Mario uses the generic dominant root, without SM64's display-list
+ // hint. Verify that the speech plane sees exactly the transform of the scene.
+ Tracker paper;
+ paper.Policy(FollowYaw,paper_dialogue::UsRom);
+ camera::Matrix speech{};
+ assert(!paper.DialogueView(speech));
+ for(unsigned i=0;i<8;++i)paper.Observe(start.data());
+ paper.EndFrame();
+ assert(paper.DialogueView(speech));equal(speech,start);
+ for(unsigned i=0;i<8;++i)paper.Observe(live.data());
+ const auto presented=camera::Multiply(paper.Correction(),live);
+ paper.EndFrame();
+ assert(!paper.FixedPositionView(speech)&&paper.DialogueView(speech));
+ equal(speech,presented);equal(speech,view(90,12,0,eye));
+ paper.EndFrame(); // Intervening VI, no new camera samples.
+ assert(paper.DialogueView(speech));equal(speech,presented);
+ paper.Policy(1,paper_dialogue::UsRom);
+ assert(!paper.DialogueView(speech));
+}
+static void TestHybridTabletop(){
+ using namespace paper_tabletop;
+ using namespace paper_dialogue;
+ using camera::Matrix;
+ static_assert(Hybrid==5 && CameraLock(Hybrid)==2 && Enabled(Hybrid,true) && !Enabled(Hybrid,false));
+ std::vector<std::uint8_t> bytes(4*1024*1024);
+ Memory ram{bytes.data(),static_cast<std::uint32_t>(bytes.size())};
+ auto word=[&](unsigned a,std::uint32_t n){std::memcpy(bytes.data()+a-0x80000000U,&n,4);};
+ auto byte=[&](unsigned a,unsigned char n){bytes[(a-0x80000000U)^3]=n;};
+ auto mode=[&](int n){byte(CurrentGameMode+1,n);};
+ auto pose=[](float turn){
+  return projection::PoseMatrix(XrPosef{projection::WorldRotation(turn,turn*.2f,0),{turn,10,turn*.5f}});
+ };
+ RoomCamera room;
+ camera_lock::Tracker lock;
+ int releases=0,locks=0;
+ auto poll=[&]{
+  if(room.Update(ram)){++releases;lock.Reset();}
+  lock.Policy(CameraLock(Hybrid),UsRom);
+  lock.SetBattleScene(BattleScene(ram),BattleView);
+  Matrix held{};
+  if(room.HoldOnInput() && lock.HoldLastView(held)){
+   room.phase=RoomCamera::Phase::Locked;
+   ++locks;
+  }
+ };
+ auto finish=[&]{
+  lock.EndFrame([&](const Matrix& view){
+   if(!room.Accept(view))return false;
+   ++locks;
+   return true;
+  });
+ };
+ auto draw=[&](const Matrix& live,const Matrix& displayed){
+  poll();poll(); // same bridge frame queried for metadata and graphics
+  for(int i=0;i<12;++i)lock.Observe(live.data());
+  equal(camera::Multiply(lock.Correction(),live),displayed);
+  finish();
+  Matrix speech{};
+  assert(lock.DialogueView(speech));
+  equal(speech,displayed);
+ };
+ const Matrix a=pose(5),b=pose(65),c=pose(-21);
+ assert(!room.Update({nullptr,0}));
+ mode(4);byte(0x800740ab,4);byte(0x800740b3,5);
+ word(0x800b2204,0x3f800000);
+ for(int i=0;i<3;++i)draw(a,a);
+ assert(locks==1 && releases==1);
+ for(int i=1;i<70;++i)draw(pose(float(i)),a);
+ // Neither a conversation, a camera zone nor pausing opens the lock.
+ word(PlayerStatus,0x2000);word(0x800b2204,0x3f000000);
+ draw(b,a);mode(10);poll();finish();mode(11);poll();mode(4);draw(c,a);
+ assert(locks==1 && releases==1);
+ mode(5);byte(0x800740b1,1);byte(0x800740b3,0);
+ for(int stage=0;stage<4;++stage){byte(0x800a0945,stage);draw(b,a);}
+ assert(releases==1);
+ byte(0x800a0945,4);
+ poll();
+ Matrix current{},ref{};
+ assert(!lock.InputFrame(current.data(),ref.data())&&!lock.DialogueView(ref));
+ draw(c,c);
+ mode(4);
+ for(int i=0;i<24;++i)draw(a,a); // long door script must not consume the settling timeout
+ word(PlayerStatus,0);
+ for(int i=0;i<4;++i)draw(c,c); // orientation interpolation incomplete
+ word(0x800b2204,0x3f800000);
+ draw(pose(45),pose(45));draw(b,b);
+ for(int i=0;i<20;++i){poll();finish();} // headset repeats without a new camera
+ assert(locks==1);
+ draw(b,b);draw(b,b);draw(a,b);
+ assert(locks==2 && releases==2 && lock.InputFrame(current.data(),ref.data()));
+ equal(current,a);equal(ref,b);
+ mode(8);draw(a,b); // pending transition, the field is still drawn
+ byte(GameContext,1);
+ draw(c,BattleView);draw(a,BattleView);
+ mode(9);draw(b,BattleView);
+ byte(GameContext,0);draw(a,b);mode(4);draw(c,b);
+ assert(!BattleScene({nullptr,0}));
+ std::cout<<"Battle context PASS: delayed entry, fixed stage, end fade and field restoration.\n";
+ assert(locks==2 && releases==2); // battle has its own reference
+ // A same-map doorway, then the player immediately holds the stick.
+ word(0x800b2210,0x3fe60000);draw(c,b);
+ word(PlayerStatus,0x2000);
+ for(int i=0;i<10;++i)draw(pose(float(i)),pose(float(i)));
+ word(0x800b2210,0x3f800000);word(RoomCamera::EntityHideMode,1);draw(a,a);
+ word(RoomCamera::EntityHideMode,2);
+ for(int i=0;i<4;++i)draw(c,c);
+ byte(0x80074064,80);word(PlayerStatus,0);
+ Matrix firstStep=c;firstStep[12]+=4.54f;
+ draw(firstStep,c);draw(a,c); // first stick movement cannot drag the room along
+ assert(locks==3 && releases==3);
+ // The same map and entry can be loaded again with no fade-in samples.
+ mode(5);byte(0x800a0945,0);poll();mode(4);draw(a,a);draw(c,a);
+ assert(locks==4 && releases==4);
+ // State load skips the whole transition. Bound an endlessly moving shot.
+ byte(0x80074064,0);byte(0x800740b1,7);
+ for(int i=1;i<=18;++i)draw(pose(float(i)),pose(float(i)));
+ draw(c,pose(18));
+ assert(locks==5 && releases==5);
+ mode(7);byte(0x800a0945,2);draw(c,c);
+ mode(4);word(PlayerStatus,0x2000);
+ // A shot can hold for hundreds of frames before the camera starts moving.
+ for(int i=0;i<150;++i)draw(b,b);
+ for(int i=0;i<60;++i)draw(pose(float(i)),pose(float(i)));
+ draw(a,a);
+ assert(locks==5 && releases==6 && !lock.InputFrame(current.data(),ref.data()));
+ // Even after the script releases input, a long pan can still be in flight.
+ word(PlayerStatus,0);word(RoomCamera::WorldCamera+0x484,0x3f000000);
+ for(int i=0;i<26;++i)draw(b,b);
+ assert(locks==5);
+ word(RoomCamera::WorldCamera+0x484,0x3f800000);
+ for(int i=0;i<3;++i)draw(b,b);
+ draw(a,b);
+ assert(locks==6 && releases==6);
+ // State load after a same-map exit with no observed door script.
+ word(RoomCamera::EntityHideMode,0);word(PlayerStatus,0);
+ for(int i=0;i<3;++i)draw(a,a);
+ draw(c,a);
+ assert(locks==7 && releases==7);
+ // kmr_20's opening never hands the player control. Stay with Luigi for
+ // the cut inside, the walk to Mario and the long letter dialogue. Loading
+ // the scene directly mid-cut must also leave the game camera in charge.
+ byte(0x800740ab,0);byte(0x800740b1,11);byte(0x800740b3,0);
+ word(PlayerStatus,0x2000);
+ for(int i=0;i<120;++i)draw(a,a);
+ draw(b,b);
+ for(int i=1;i<80;++i)draw(pose(float(i)),pose(float(i)));
+ for(int i=0;i<120;++i)draw(c,c);
+ assert(locks==7 && releases==8 && room.phase==RoomCamera::Phase::Opening);
+ assert(!lock.InputFrame(current.data(),ref.data()));
+ // The playable entrance on the very same map still locks.
+ byte(0x800740b3,4);word(PlayerStatus,0);
+ for(int i=0;i<3;++i)draw(b,b);
+ draw(c,b);
+ assert(locks==8 && releases==9);
+ // A conversation and a reset to Mario's own position are not cutaways.
+ // A later cinematic can take over without changing either room or entry.
+ word(PlayerStatus,0x2000);
+ for(int i=0;i<15;++i)draw(c,b);
+ byte(RoomCamera::WorldCamera+0x505,1);
+ word(RoomCamera::WorldCamera+0x4b0,0x43000000); // movePos.x = 128
+ word(PlayerStatus+0x28,0x43000000);
+ draw(c,b);draw(a,b);
+ assert(locks==8 && releases==9);
+ word(RoomCamera::WorldCamera+0x4b0,0x43c80000); // distant target
+ for(int i=0;i<160;++i)draw(a,a);
+ draw(c,c);
+ assert(locks==8 && releases==10 && !lock.InputFrame(current.data(),ref.data()));
+ // The return shot reaches its endpoint, then a fresh follow interpolation
+ // starts on the very first playable frame with the stick held.
+ byte(RoomCamera::WorldCamera+0x505,0);word(PlayerStatus,0);
+ word(RoomCamera::WorldCamera+0x484,0x3f000000);
+ draw(c,c);
+ assert(locks==8);
+ byte(0x80074064,80);
+ draw(firstStep,c);draw(b,c);
+ assert(locks==9 && releases==10 && lock.InputFrame(current.data(),ref.data()));
+ // The same handoff occurs on arrival, before any lock exists. A held
+ // stick must not interrupt the event camera even when it lasts >90 frames.
+ byte(0x800740b1,12);word(PlayerStatus,0x2000);
+ byte(RoomCamera::WorldCamera+0x505,1);
+ for(int i=0;i<150;++i)draw(a,a);
+ assert(locks==9 && releases==11);
+ byte(0x80074064,0);word(PlayerStatus,0);byte(RoomCamera::WorldCamera+0x505,0);
+ for(int i=0;i<8;++i)draw(c,c);
+ byte(0x80074064,80);draw(firstStep,c);draw(b,c);
+ assert(locks==10 && releases==11 && lock.InputFrame(current.data(),ref.data()));
+ std::cout<<"Cinematic timing PASS: long shots, delayed pan, control handoff and same-room cutaways.\n";
+ std::cout<<"Mario house PASS: exterior, door cut, walk, letter and playable re-entry.\n";
+ std::cout<<"Paper Mario Hybrid PASS: map fades, same-map door, immediate stick, dialogue, pause, battle and state load.\n";
+}
+static void TestPaperRoomSky(){
+ using paper_tabletop::RoomSky;
+ struct Vertex{float x,y,w;bool modify;};
+ struct Draw{const Vertex* vertices;unsigned verticesCount;const void* elements=nullptr;unsigned elementsType=0,elementsCount=0;};
+ auto identity=camera_lock::Identity();
+ const camera::Matrix lens{3.05f,0,0,0, 0,4.51f,0,0, 0,0,-1.01f,-1, 0,0,-30,0};
+ for(float yaw:{0.f,-19.44f,90.f,180.f}){
+  const auto entering=projection::PoseMatrix({projection::WorldRotation(yaw,9,0),{yaw==0?75.f:-513.f,-40,-492}});
+  const auto pv=camera::Multiply(lens,entering);
+  camera::Matrix view;assert(camera_lock::ProjectionView(pv.data(),view));
+  RoomSky sky;
+  Vertex vertices[13]{};
+  for(int i=0;i<12;++i){
+   auto p=identity;p[12]=(i&1)?588:-241;p[14]=(i&2)?130:-35;
+   auto clip=camera::Multiply(pv,p);
+   vertices[i]={clip[12],clip[13],clip[15],false};
+  }
+  vertices[12]={50000,50000,1,true};
+  const Draw draw{vertices,13};
+  sky.Observe(draw,pv.data(),view);
+  assert(sky.Finish()&&sky.ready&&!sky.locked);
+  sky.Lock(view);
+  assert(sky.Finish()); // the player held the stick before this frame's first draw
+  const auto plane=sky.Plane(identity);
+  auto center=identity;center[12]=173.5f;center[14]=47.5f;
+  const auto pinned=camera::Multiply(sky.lockedView,center);
+  assert(std::abs(pinned[12])<.02f&&std::abs(pinned[13]+40)<.02f&&std::abs(pinned[14]+500)<.02f);
+  const auto local=camera::Multiply(camera_lock::InverseRigid(sky.lockedView),plane);
+  assert(std::abs(local[13]-local[5]*200.f/240.f+4)<.02f);
+  if(yaw==0||yaw==-19.44f){
+   assert(std::abs(local[12]-173.5f)<.02f&&std::abs(local[14]+39)<.02f);
+   assert(std::abs(2*local[0]*296.f/320.f-829)<.02f);
+  }else if(yaw==180)assert(local[14]>130&&local[0]<0);
+  else assert(local[12]<-241||local[12]>588);
+  sky.Observe(draw,pv.data(),view);
+  assert(!sky.Finish());equal(sky.Plane(identity),plane);
+  camera_lock::Tracker lock;lock.Policy(2);
+  for(int i=0;i<12;++i)lock.Observe(view.data());
+  lock.EndFrame();lock.PlaceLockedField(sky.lockedView);
+  lock.SetBattleScene(true,paper_tabletop::BattleView);lock.PlaceLockedField(identity);
+  lock.SetBattleScene(false,paper_tabletop::BattleView);
+  auto moved=identity;moved[12]=-95;
+  for(int i=0;i<12;++i)lock.Observe(moved.data());
+  equal(camera::Multiply(lock.Correction(),moved),sky.lockedView);
+  sky={};sky.Lock(view);assert(!sky.Finish()&&!sky.ready);
+  sky.Observe(Draw{vertices,2},pv.data(),view);
+  sky.Observe(draw,identity.data(),view);
+  assert(!sky.Finish()&&!sky.ready);
+ }
+ // During map entry the measured frame can lead the game handing back
+ // control. Preview must agree with the later lock but not accept it early.
+ RoomSky entrance;entrance.previewEntrance=true;
+ for(int i=0;i<12;++i)entrance.sample.Add({(i&1)?800.f:0.f,0.f,(i&2)?140.f:0.f});
+ auto view=identity;view[12]=-800;view[13]=-33;view[14]=-492;
+ entrance.sampledView=view;
+ camera_lock::Tracker preview;preview.Policy(2);
+ for(int i=0;i<12;++i)preview.Observe(view.data());
+ preview.EndFrame([](const auto&){return false;});
+ assert(entrance.Finish());
+ preview.PreviewField(entrance.sampledView);
+ for(int i=0;i<12;++i)preview.Observe(view.data());
+ assert(!preview.Active());
+ equal(camera::Multiply(preview.Correction(),view),entrance.sampledView);
+ preview.EndFrame([](const auto&){return false;});
+ camera::Matrix held;assert(preview.HoldLastView(held));
+ entrance.Lock(held);assert(entrance.Finish());equal(entrance.lockedView,entrance.sampledView);
+ std::cout<<"Paper Mario room sky PASS: static centre, oblique and reverse doors, movement, battle and invalid bounds.\n";
+}
+static void TestInteractiveSources(){
+ using namespace camera_lock;
+ const auto identity=Identity();
+ const auto root=projection::PoseMatrix(XrPosef{projection::WorldRotation(15,10,0),{10,15,-200}});
+ auto other=root;other[12]+=20;
+ Matrix live,held;
+ // A reflected view in P*V is safe only after converting both views
+ // to the same handedness. A shear cannot become a camera.
+ Matrix lens{};
+ lens[0]=1.25f;lens[5]=1.75f;lens[10]=-1.1f;lens[11]=-1.f;lens[14]=-10;
+ auto reflected=root;
+ for(int k=8;k<11;++k)reflected[k]=-reflected[k];
+ auto p=camera::Multiply(lens,reflected);
+ assert(!ProjectionView(p.data(),live)&&BakedView(p.data(),live,true));equal(live,root);
+ for(float& v:p)v*=.125f;
+ assert(!BakedView(p.data(),live,true));
+ reflected[4]+=.3f;assert(!ProperView(reflected,live));
+ // Pushed models move independently. The enclosing root is stationary.
+ Tracker t;t.Policy(tabletop::Hybrid);
+ for(int tick=0;tick<6;++tick){
+  for(int j=0;j<20;++j){
+   auto child=other;child[12]+=tick+j;
+   t.ObserveModel(root.data(),child.data(),true,false,true);
+  }
+  t.EndFrame();
+ }
+ assert(t.InputFrame(live.data(),held.data()));equal(live,root);equal(held,root);
+ // Three translated terrain patches below an empty parent supply only
+ // orientation. Taking the first moving tile as the eye loses the player.
+ for(int patches:{2,3}){
+  t.Reset();t.Policy(tabletop::Hybrid);
+  const auto empty=Identity();
+  for(int tick=0;tick<10;++tick){
+   for(int j=0;j<patches;++j){
+    auto tile=root;tile[14]+=j*30.f+std::max(0,tick-6)*10.f;
+    for(int k=0;k<(j?6:24);++k)t.ObserveModel(empty.data(),tile.data(),true,false,true);
+   }
+   t.EndFrame();
+  }
+  assert(t.InputFrame(live.data(),held.data()));
+  if(patches==3){
+   assert(held[12]==0&&held[13]==0&&held[14]==0);
+   equal(live,held);
+  }else{
+   equal(held,root);assert(live[14]==-170);
+  }
+ }
+ // Forward Z canonical lenses must retain the model camera.
+ t.Reset();t.Policy(tabletop::Hybrid);
+ for(int tick=0;tick<6;++tick){
+  for(int j=0;j<20;++j)t.ObserveModel(root.data(),root.data(),false,true,true);
+  t.EndFrame();
+ }
+ assert(t.InputFrame(live.data(),held.data()));assert(live[14]==200&&live[12]==10);
+ // Four arena quarters with shared up axis and centre are one stage.
+ t.Reset();t.Policy(tabletop::Hybrid);
+ for(int tick=0;tick<6;++tick){
+  for(int j=0;j<4;++j){
+   const auto sector=projection::PoseMatrix(XrPosef{projection::WorldRotation(j*90.f,0,0),{0,0,0}});
+   for(int n=0;n<9;++n)t.ObserveLens(camera::Multiply(root,sector),true);
+  }
+  t.EndFrame();
+ }
+ assert(t.InputFrame(live.data(),held.data()));equal(held,root);
+ // Different origins must never corroborate a forced object.
+ t.Reset();t.Policy(tabletop::Hybrid);
+ for(int tick=0;tick<30;++tick){
+  for(int j=0;j<4;++j){
+   const auto sector=projection::PoseMatrix(XrPosef{projection::WorldRotation(j*90.f,0,0),{float(j),0,0}});
+   for(int n=0;n<9;++n)t.ObserveLens(camera::Multiply(root,sector),true);
+  }
+  t.EndFrame();
+ }
+ assert(!t.Locked());
+ SurfacePair surface;
+ auto strip=identity;strip[10]=.5f;strip[14]=-500;
+ surface.Add(strip.data());strip[14]=-100;surface.Add(strip.data());
+ assert(surface.valid&&!surface.ambiguous);equal(surface.pose,identity);
+ surface={};surface.Add(strip.data());strip[12]+=10;strip[14]+=50;
+ surface.Add(strip.data());assert(!surface.valid);
+ // Re-presentation without a source draw must not cancel the safety
+ // window. All eight transition steps preserve a rigid pair and inputs.
+ struct Vertex{float x,y,w;unsigned modify;};
+ const Vertex vs[]={{0,0,100,0},{1,0,100,0},{0,1,100,0}};
+ struct Mesh{const Vertex* vertices;unsigned verticesCount;const void* elements;unsigned elementsCount,elementsType;};
+ const Mesh mesh{vs,3,nullptr,0,0};
+ Matrix inv{};inv[14]=-1;
+ t.Reset();t.Policy(tabletop::Hybrid);
+ auto frame=[&](float x){
+  auto m=identity;m[12]=x;m[14]=-250;
+  for(int j=0;j<12;++j){t.Observe(m.data());t.ObserveDepth(mesh,inv);}
+  const auto shown=camera::Multiply(t.Correction(),m);
+  t.EndFrame();
+  t.EndFrame();
+  if(t.InputFrame(live.data(),held.data())){equal(held,shown);assert(Rigid(held.data(),live));}
+  return shown[12];
+ };
+ for(int k=0;k<8;++k)frame(0);
+ assert(frame(55)==0&&frame(55)==0&&frame(0)==0);
+ for(int k=0;k<4;++k)assert(frame(60)==0);
+ float last=0;
+ for(int k=0;k<8;++k){
+  const float now=frame(60);assert(now>last&&now<=60&&t.Locked());last=now;
+ }
+ assert(last==60&&frame(65)==60);
+ t.Policy(tabletop::Mode);
+ frame(0);
+ for(int k=0;k<30;++k)assert(frame(60)==0);
+ std::cout<<"Interactive sources PASS: stack, handedness, sectors, surface strips, comfort bounds and still camera.\n";
+}
+static void TestGeneralTabletop(){
+ using namespace camera_lock;
+ const auto pose=[](float yaw,float x){
+  return InverseRigid(projection::PoseMatrix(XrPosef{projection::WorldRotation(yaw,7,0),{x,4,20}}));
+ };
+ Tracker t;
+ Matrix shown{},live{},reference{};
+ const auto frame=[&](const Matrix& a,unsigned count=12){
+  for(unsigned j=0;j<count;++j)t.Observe(a.data());
+  shown=camera::Multiply(t.Correction(),a);
+  t.EndFrame();
+ };
+ const auto pause=[&]{t.EndFrame([](const Matrix&){return true;},true);};
+ for(const std::uint64_t rom:{std::uint64_t(0),std::uint64_t(0x11223344),MarioUs,MarioEu}){
+  t.Reset();
+  const auto select=[&]{t.Policy(tabletop::Hybrid,rom);};
+  const auto entrance=pose(72,10);
+  // Repeated metadata requests, display callbacks and secondary models
+  // must not count as stable camera samples.
+  select();
+  for(int i=0;i<12;++i){select();frame(entrance,2);assert(!t.Locked());}
+  for(int i=0;i<12;++i){select();frame(pose(i*6.f,i));assert(!t.Locked());}
+  for(int i=0;i<3;++i){frame(entrance);select();t.EndFrame();assert(!t.Locked());}
+  frame(entrance);assert(t.Locked());
+  // Long pans and a walk far away from the origin are not new rooms.
+  for(int j=1;j<=110;++j){
+   const auto moved=pose(72+2.f*j,10+j);
+   select();frame(moved);equal(shown,entrance);
+   assert(t.InputFrame(live.data(),reference.data()));equal(reference,entrance);
+  }
+  const auto last=pose(292,120);
+  const auto next=pose(180,120);
+  frame(next);equal(shown,next);assert(t.Locked()&&!t.InputFrame(live.data(),reference.data()));
+  frame(last);equal(shown,entrance); // one anomalous camera
+  for(int j=0;j<6;++j)pause();
+  assert(!t.InputFrame(live.data(),reference.data()));
+  frame(last);equal(shown,entrance); // resume a pause in the same room
+  frame(next);frame(next);assert(!t.Locked());
+  for(int j=0;j<6;++j){frame(pose(180+j*3,120));assert(!t.Locked());}
+  const auto settled=pose(198,120);
+  for(int i=0;i<4;++i)frame(settled);
+  assert(t.Locked());frame(pose(201,121));equal(shown,settled);
+  // A sustained transition needs less angular evidence than an isolated cut.
+  pause();pause();pause();
+  for(int i=0;i<5;++i)frame(pose(226,121));
+  assert(t.Locked());frame(pose(227,121));equal(shown,pose(226,121));
+  // A pure translation can be a warp, too.
+  for(int i=0;i<5;++i)frame(pose(227,-800));
+  assert(t.Locked());frame(pose(228,-801));equal(shown,pose(227,-800));
+  t.Policy(tabletop::Mode,rom);assert(!t.Locked());
+  frame(entrance);pause();pause();pause();frame(next);equal(shown,entrance);
+  t.Policy(2,rom);assert(!t.Locked()&&!t.TableMode());
+  frame(next);frame(entrance);equal(shown,next);
+  select();assert(!t.Locked());
+  for(int j=0;j<24;++j)frame(pose(2*j,0));
+  assert(t.Locked());frame(pose(48,0));equal(shown,pose(46,0));
+  t.Policy(0);assert(!t.Enabled()&&!t.InputFrame(live.data(),reference.data()));
+ }
+ std::cout<<"General Tabletop PASS: acquisition, continuous movement, hard cut, pause, warp, relock and stick basis.\n";
 }
 int main(){
+ TestInteractiveSources();
+ TestGeneralTabletop();
+ TestPaperRoomSky();
+ TestHybridTabletop();
  TestFollowYaw();
  TestMarioOpeningDialogue();
  TestDisplayListCamera();
@@ -336,6 +770,14 @@ int main(){
  assert(StartScreen(UsRom,ram)&&!StartScreen(0,ram)&&!StartupLogos(UsRom,ram));
  byte(CurrentGameMode+1,14);
  assert(StartScreen(UsRom,ram));
+ // kmr_02: open, flip the pause pages, close, then resume gameplay.
+ for(int mode:{4,10,10,10,11,4,10,11,4,5,7,8,9,1,2,14}){
+  byte(CurrentGameMode+1,mode);
+  assert(PauseScreen(UsRom,ram)==(mode==10||mode==11));
+  assert(!PauseScreen(0,ram));
+  assert(!PauseScreen(UsRom,ram)||!StartScreen(UsRom,ram));
+ }
+ assert(!PauseScreen(UsRom,{nullptr,0}));
  byte(CurrentGameMode+1,16);
  assert(!StartupLogos(UsRom,ram)&&!StartScreen(UsRom,ram));
  constexpr std::uint32_t printer=0x80150000U,event=0x80250000U,npc=0x80251000U;
@@ -424,18 +866,44 @@ int main(){
  assert(!bubble.Anchor(22,3,tail)&&!bubble.Anchor(21,4,tail));
  bubble.Hud(0x1234);
  assert(!bubble.Anchor(21,4,tail));
+ // Castle dialogue. The same two triangles can point to either side.
+ // A raster conversion applied directly to the clip coordinates would
+ // reject the tip and silently anchor both cases on the right.
+ std::array<Tail,2> castle{};
+ Frame page;
+ for(unsigned side=0;side<2;++side){
+  const float sign=side?1.f:-1.f;
+  const auto serial=30u+side;
+  page.Scope(serial,4040704);
+  page.Hud(0xbcff00504240ULL);
+  Tail partial{};
+  assert(page.Anchor(serial,1,partial,sign*.3625f)&&partial[0]==sign*.3625f);
+  assert(!page.Anchor(serial,1,partial,NAN));
+  page.Hud(TailMode);
+  const auto vertex=[&](float x,float y,float w=1.f){
+   page.ClipVertex(TailMode,sign*x*w,y*w,w,{160,120,160,120},320.f,
+                   {2.f,-8.f/3.f,1.f,-5.f/3.f});
+  };
+  vertex(.368f,.358f);vertex(.337f,.159f);vertex(.256f,.358f);
+  vertex(.256f,.358f);vertex(.337f,.159f);vertex(.331f,.159f);
+  vertex(.1f,-.5f,0);vertex(.2f,-.6f,-1);vertex(NAN,-.5f);
+  assert(page.tip&&page.Anchor(serial,2,castle[side],sign*.3625f));
+  assert(std::abs(castle[side][0]-sign*.334f)<.002f);
+  assert(std::abs(castle[side][1]-.16042f)<.001f);
+ }
  // The test profile rotates the world independently from the old HUD.
  // Verify position in both eyes at the recorded miniature scale and full size.
  const XrVector3f gameSpeaker{24,32,-160};
  for(float scale:{.01f,.09f,1.f,2.f}){
   const auto placed=projection::PlaceWorld(anchor,{scale,.66f,-.09f,-.57f,96,-3,7});
   // Changing HUD width or distance must not change the tail coordinates.
+  for(const auto& testedTail:{tail,castle[0],castle[1]})
   for(float ratio:{.25f,.4f/.52f,1.f,4.f}){
    XrPosef bubblePose{};
    XrExtent2Df bubbleSize{};
    const XrVector3f head{0,0,0};
    assert(dialogue_hud::Place(placed,scale/100,{gameSpeaker.x,gameSpeaker.y,gameSpeaker.z},
-      tail,ratio,head,bubblePose,bubbleSize));
+      testedTail,ratio,head,bubblePose,bubbleSize));
    assert(std::abs(bubbleSize.width-std::hypot(gameSpeaker.x,gameSpeaker.y,gameSpeaker.z)*scale/100*ratio)<.0001f);
    const auto roomFromBubble=projection::PoseMatrix(bubblePose);
    assert(roomFromBubble[8]*(head.x-bubblePose.position.x)+
@@ -443,7 +911,7 @@ int main(){
           roomFromBubble[10]*(head.z-bubblePose.position.z)>0); // OpenXR quad front face
    const auto placedFromBubble=projection::Multiply(projection::InversePose(placed),
        projection::PoseMatrix(bubblePose));
-   const float x=tail[0]*bubbleSize.width*.5f,y=tail[1]*bubbleSize.height*.5f;
+   const float x=testedTail[0]*bubbleSize.width*.5f,y=testedTail[1]*bubbleSize.height*.5f;
    const std::array<float,3> placedTail{
      placedFromBubble[0]*x+placedFromBubble[4]*y+placedFromBubble[12],
      placedFromBubble[1]*x+placedFromBubble[5]*y+placedFromBubble[13],
@@ -476,21 +944,24 @@ int main(){
  assert(reacquired.FixedPositionView(speechView)&&speechView==movedPose);
  reacquired.EndFrame(); // HUD-only presentation retains the last 3D basis.
  assert(reacquired.FixedPositionView(speechView)&&speechView==movedPose);
- reacquired.SetBattleScene(true);
+ reacquired.SetBattleScene(true,paper_tabletop::BattleView);
  assert(!reacquired.Active()&&!reacquired.FixedPositionView(speechView));
  for(unsigned i=0;i<10;++i)reacquired.Observe(movedPose.data());
  reacquired.EndFrame();
  reacquired.Observe(uiPose.data());
  assert(reacquired.Active()&&reacquired.Correction()!=camera_lock::Identity());
  reacquired.EndFrame();
- assert(reacquired.FixedPositionView(speechView)&&speechView==movedPose);
- reacquired.SetBattleScene(false);
+ assert(reacquired.FixedPositionView(speechView)&&speechView==paper_tabletop::BattleView);
+ reacquired.SetBattleScene(false,paper_tabletop::BattleView);
  reacquired.Observe(movedPose.data());
  assert(reacquired.Active()); // restore exploration on its first frame
  reacquired.EndFrame();
  assert(reacquired.FixedPositionView(speechView)&&speechView==worldPose);
- reacquired.SetBattleScene(true);
- assert(!reacquired.Active()&&!reacquired.FixedPositionView(speechView)); // a new fight learns its own angle
+ reacquired.SetBattleScene(true,paper_tabletop::BattleView);
+ assert(!reacquired.Active()&&!reacquired.FixedPositionView(speechView));
+ for(unsigned i=0;i<10;++i)reacquired.Observe(worldPose.data());
+ reacquired.EndFrame();
+ assert(reacquired.FixedPositionView(speechView)&&speechView==paper_tabletop::BattleView);
  reacquired.Policy(0);
  assert(!reacquired.FixedPositionView(speechView));
  std::cout<<"Paper dialogue PASS: game-owned speaker, animated tail, page retention, reset and malformed memory guards.\n";

@@ -11,6 +11,27 @@
 #include <string>
 #include <vector>
 namespace rmgxr::hunter_profile {
+// Profile files are keyed by the internal ROM title, not its library name.
+// The renderer strips right padding before handing us the title. Cached ROM
+// headers may still include it. An empty result cannot identify a game.
+inline std::string ProfileStem(const char* text, std::size_t length)
+{
+    if (!text) return {};
+    const auto end = std::find(text, text + length, '\0');
+    length = static_cast<std::size_t>(end - text);
+    while (length && text[length - 1] == ' ') --length;
+    std::string output;
+    for (std::size_t i = 0; i < length; ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_')
+            output.push_back(static_cast<char>(c));
+        else if ((c == ' ' || c == '.') && (output.empty() || output.back() != '_'))
+            output.push_back('_');
+    }
+    return output;
+}
+
 struct Rule {
     std::uint32_t scope=0,mode=0;std::uint64_t key=0;
     float distance=1.5f,scale=1,offsetX=0,offsetY=0,opacity=1;

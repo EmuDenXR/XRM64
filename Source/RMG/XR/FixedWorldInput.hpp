@@ -1,11 +1,11 @@
 #pragma once
 #include "NativeCameraProjection.hpp"
 namespace XR {
-// Mario steers relative to the live game camera. The player sees the
-// locked camera through the rotated world. Express viewer-right in Mario's
+// For movement relative to the live game camera. The player sees the
+// locked camera through the rotated world. Express viewer-right in the game's
 // control axes and take its perpendicular for forward. Neither depends on
 // where the level origin happens to be, nor on the miniature's size.
-inline bool MarioTabletopInput(const std::array<XrView,2>& views, XrPosef world,
+inline bool CameraRelativeTabletopInput(const std::array<XrView,2>& views, XrPosef world,
     const std::array<float,16>& current, const std::array<float,16>& reference,
     std::array<float,4>& out) {
     using namespace rmgxr::projection;

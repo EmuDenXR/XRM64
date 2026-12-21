@@ -168,6 +168,10 @@ static l_Setting get_setting(SettingsID settingId)
 
     case SettingsID::GUI_XR_RenderScale: setting={SETTING_SECTION_XR,"RenderScale",1.0f}; break;
     case SettingsID::GUI_XR_GameProfileSaved: setting={SETTING_SECTION_XR,"GameVRProfileSaved",false}; break;
+    // Only valid inside a game's VR profile. Skip global defaults.
+    case SettingsID::GUI_XR_PaperBattleOptions: setting={"","PaperBattleOptions",std::string{}}; break;
+    case SettingsID::GUI_XR_HideSky: setting={"","HideSky",false}; break;
+    case SettingsID::GUI_XR_PaperBattleLayout: setting={"","PaperBattleLayout",std::string{}}; break;
     case SettingsID::GUI_XR_UseGameProfile: setting={SETTING_SECTION_XR,"UseGameVRProfile",false}; break;
     case SettingsID::GUI_XR_FixWorldVisibility: setting={SETTING_SECTION_XR,"VRFixWorldVisibility",true}; break;
     case SettingsID::GUI_XR_FixSkySectors: setting={SETTING_SECTION_XR,"VRFixSkySectors",false}; break;
@@ -196,6 +200,9 @@ static l_Setting get_setting(SettingsID settingId)
     case SettingsID::GUI_XR_MixedReality: setting={SETTING_SECTION_XR,"MixedReality",0};break;
     case SettingsID::GUI_XR_MRHideBackdrop: setting={SETTING_SECTION_XR,"MRHideBackdrop",true};break;
     case SettingsID::GUI_XR_MRKeyRgb: setting={SETTING_SECTION_XR,"MRKeyRgb",0xff00ff};break;
+    case SettingsID::GUI_XR_BackgroundYaw: setting={SETTING_SECTION_XR,"BackgroundYaw",0.0f};break;
+    case SettingsID::GUI_XR_BackgroundPitch: setting={SETTING_SECTION_XR,"BackgroundPitch",0.0f};break;
+    case SettingsID::GUI_XR_BackgroundRoll: setting={SETTING_SECTION_XR,"BackgroundRoll",0.0f};break;
     case SettingsID::GUI_XR_HudYaw: setting={SETTING_SECTION_XR,"HudYaw",0.0f};break;
     case SettingsID::GUI_XR_HudPitch: setting={SETTING_SECTION_XR,"HudPitch",0.0f};break;
     case SettingsID::GUI_XR_ResolutionScalePercent:
@@ -1768,6 +1775,17 @@ CORE_EXPORT bool CoreSettingsSave(void)
     }
 
     return ret == M64ERR_SUCCESS;
+}
+
+CORE_EXPORT bool CoreSettingsSaveSection(const std::string& section)
+{
+    if (section.empty() || !m64p::Config.IsHooked())
+        return false;
+
+    const auto result = m64p::Config.SaveSection(section.c_str());
+    if (result != M64ERR_SUCCESS)
+        CoreSetError(std::string("ConfigSaveSection failed: ") + m64p::Core.ErrorMessage(result));
+    return result == M64ERR_SUCCESS;
 }
 
 CORE_EXPORT bool CoreSettingsUpgrade(void)

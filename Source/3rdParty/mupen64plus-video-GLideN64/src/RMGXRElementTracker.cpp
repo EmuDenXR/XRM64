@@ -7,6 +7,7 @@
 #include <cstdio>
 #include "RMGXRInspectorDiagnostics.h"
 #include "Graphics/OpenGLContext/RMGXRTelephotoFit.h"
+#include "Graphics/OpenGLContext/RMGXRPaperTabletopHide.h"
 #include "RMGXRTriangleEvidence.h"
 #include "RMGXRNativeOverlayPolicy.h"
 #include "RMGXRSurfaceUploadTrace.h"
@@ -558,21 +559,21 @@ SignatureState captureState(PrimitiveKind kind, const graphics::CombinerProgram*
     return state;
 }
 
+bool hidePaperPanel(std::uint64_t pipeline, bool manualOverride = false)
+{
+    auto& camera = paper_tabletop::camera;
+    if (!camera.Hide(pipeline, manualOverride)) return false;
+    if (!camera.reported) {
+        LOG(LOG_MINIMAL, "Paper Mario Tabletop auto-hide matched black panel %016llx",
+            static_cast<unsigned long long>(pipeline));
+        camera.reported = true;
+    }
+    return true;
+}
+
 std::string sanitiseFileComponent(const char* text, std::size_t maxLength)
 {
-    std::string output;
-    if (text != nullptr) {
-        for (std::size_t i = 0; i < maxLength && text[i] != '\0'; ++i) {
-            const unsigned char c = static_cast<unsigned char>(text[i]);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                (c >= '0' && c <= '9') || c == '-' || c == '_') {
-                output.push_back(static_cast<char>(c));
-            } else if (c == ' ' || c == '.') {
-                if (output.empty() || output.back() != '_')
-                    output.push_back('_');
-            }
-        }
-    }
+    auto output = hunter_profile::ProfileStem(text, maxLength);
     if (output.empty())
         output = "unknown-rom";
     return output;
@@ -1282,8 +1283,9 @@ struct ElementTracker::Impl
 
         RMGXRHunterDrawRoute route = RMGXR_HUNTER_DRAW_DEFAULT;
         OverrideKey resolvedKey{};
-        if (hunterEnabled || profileEnabled) if (const RenderOverride* value = effectiveOverride(elementId, pipelineId,
-                                                            materialId, &resolvedKey)) {
+        const RenderOverride* value = (hunterEnabled || profileEnabled)
+            ? effectiveOverride(elementId, pipelineId, materialId, &resolvedKey) : nullptr;
+        if (value) {
             if(manual_draw::ManualClass(value->mode))manual_draw::Arm(*value);
             if (hunter_profile::ActiveSkip(*value,profileEnabled,hunterEnabled)) {
                 route = RMGXR_HUNTER_DRAW_SKIP;
@@ -1307,11 +1309,12 @@ struct ElementTracker::Impl
 
         const std::uint64_t drawKey = keyForIds(elementId, pipelineId, materialId);
         const bool selected = selectedKey != 0 && drawKey == selectedKey;
-        route = ((profileEnabled && route == RMGXR_HUNTER_DRAW_SKIP) ||
+        const bool skip = (profileEnabled && route == RMGXR_HUNTER_DRAW_SKIP) ||
             inspector::Hide(hunterEnabled, route == RMGXR_HUNTER_DRAW_SKIP,
-                selected, selectedKey != 0 && hunterIsolate, hunterHideSelected))
-            ? RMGXR_HUNTER_DRAW_SKIP : RMGXR_HUNTER_DRAW_DEFAULT;
-        inspector::currentTint = hunterEnabled && selected && route != RMGXR_HUNTER_DRAW_SKIP
+                selected, selectedKey != 0 && hunterIsolate, hunterHideSelected);
+        const bool xrOnlyHide = state.kind == PrimitiveKind::Rect && hidePaperPanel(pipelineId, value != nullptr);
+        route = manual_draw::Route(skip, xrOnlyHide);
+        inspector::currentTint = hunterEnabled && selected && !skip && !xrOnlyHide
             ? (hunterBlink ? hunterFlashTint : hunterColor) : 0U;
 
         if(trace.Active()&&(fullTriangleTrace()||state.kind!=PrimitiveKind::Triangles)) {
@@ -2610,12 +2613,20 @@ RMGXRHunterDrawRoute ElementTracker::recordRects(const graphics::Context::DrawRe
     inspector::currentTint = 0;
     perf::Scope inspectorTiming(perf::Bucket::InspectorDraw);
     inspector::CancelRoute();manual_draw::Cancel();
-    if (!m_impl->enabled || !m_impl->sessionActive || params.vertices == nullptr || params.verticesCount == 0)
+    if (params.vertices == nullptr || params.verticesCount == 0)
         return RMGXR_HUNTER_DRAW_DEFAULT;
+    const PrimitiveKind kind = params.texrect ? PrimitiveKind::TexRect : PrimitiveKind::Rect;
+    if (!m_impl->enabled || !m_impl->sessionActive) {
+        // The saved pipeline is an untextured rectangle. With the inspector
+        // off there is no need to collect any other geometry or draw history.
+        if (paper_tabletop::camera.active && kind == PrimitiveKind::Rect &&
+            hidePaperPanel(makePipelineId(captureState(kind, params.combiner, false))))
+            return manual_draw::Route(false, true);
+        return RMGXR_HUNTER_DRAW_DEFAULT;
+    }
 
     if(params.rmgxrHud&&!params.rmgxrBackdrop)m_impl->readyFrameHasHud=true;
     const Bounds bounds = rectBounds(params.vertices, params.verticesCount);
-    const PrimitiveKind kind = params.texrect ? PrimitiveKind::TexRect : PrimitiveKind::Rect;
     SignatureState state = captureState(kind, params.combiner, params.texrect,m_impl->trace.Active());
     state.rasterCommand=params.rmgxrRasterCommand.copy?params.rmgxrRasterCommand:raster_panorama::drawTile.command;
     state.rasterRect={params.vertices[0].x,params.vertices[0].y,params.vertices[params.verticesCount-1].x,params.vertices[params.verticesCount-1].y};

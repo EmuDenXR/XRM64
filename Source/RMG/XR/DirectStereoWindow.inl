@@ -5,11 +5,11 @@ SetWindowPresentation directSetWindowPresentation=nullptr;
 bool directStereoWindow=false;
 bool standaloneSourceFraming=false;
 float directStereoWindowDepth=2.f;
-void SyncStereoWindowPresentation(){
- const bool nextWindow=standaloneSbs ? standaloneSourceFraming : g_liveStereoWindow.load()!=0;
+void SyncStereoWindowPresentation(bool enabled=g_liveStereoWindow.load()!=0,float depth=g_liveStereoWindowDepth.load()){
+ const bool nextWindow=standaloneSbs ? standaloneSourceFraming : enabled;
  if(nextWindow!=directStereoWindow)directLastPairValid=false;
  directStereoWindow=nextWindow;
- directStereoWindowDepth=standaloneSbs ? g_liveSbsDepth.load() : g_liveStereoWindowDepth.load();
+ directStereoWindowDepth=standaloneSbs ? g_liveSbsDepth.load() : depth;
  if(directSetWindowPresentation)directSetWindowPresentation(directStereoWindow?1U:0U,directStereoWindowDepth);
 }
 void ResetStereoWindowPresentation(){

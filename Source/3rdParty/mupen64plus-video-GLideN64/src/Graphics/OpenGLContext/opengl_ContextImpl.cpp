@@ -106,13 +106,30 @@ RMGXR_NATIVE_RASTER_EXPORT int RMGXR_NativeStereo_GetDirectEyeStats(
     *serial = gDirectSerial; *pairs = gDirectPairs; *hudDraws=gDirectHudDraws;
     return 1;
 }
+// Called synchronously by the direct-eye owner before the frame's
+// ApplySceneCameraPolicy. Query the guest, never the last rendered frame.
+RMGXR_NATIVE_RASTER_EXPORT int RMGXR_NativeStereo_IsPaperBattle()
+{
+    using namespace rmgxr::native_stereo_probe;
+    return SharedRomKey()==rmgxr::paper_dialogue::UsRom &&
+        rmgxr::paper_dialogue::BattleScene({RDRAM,RDRAMSize+1U});
+}
+// Optional, synchronous and copied by value. Older hosts retain their
+// normal room-space backdrop. Null disables the override (including battle).
+RMGXR_NATIVE_RASTER_EXPORT void RMGXR_NativeStereo_SetPaperSkyAdjustment(const float* adjustment)
+{
+    using namespace rmgxr::native_stereo_probe;
+    gPaperSkyAdjustment={};
+    if(adjustment&&std::all_of(adjustment,adjustment+16,[](float v){return std::isfinite(v);}))
+        std::copy_n(adjustment,16,gPaperSkyAdjustment.begin());
+}
 RMGXR_NATIVE_RASTER_EXPORT int RMGXR_NativeStereo_GetPaperSpeechAnchor(
     std::uint64_t serial,float* viewPosition,float* tailPosition)
 {
     using namespace rmgxr::native_stereo_probe;
     if(!viewPosition||!tailPosition||SharedRomKey()!=rmgxr::paper_dialogue::UsRom)return 0;
     rmgxr::camera::Matrix lockedView{};
-    if(!gSceneCameraLock.FixedPositionView(lockedView)){gPaperSpeaker={};return 0;}
+    if(!gSceneCameraLock.DialogueView(lockedView)){gPaperSpeaker={};return 0;}
     rmgxr::paper_dialogue::Position point{};
     rmgxr::paper_dialogue::Tail tail{};
     // Read the authoritative speaker even on a page with no drawable bubble.
@@ -156,6 +173,7 @@ RMGXR_NATIVE_RASTER_EXPORT int RMGXR_NativeStereo_GetMenuPresentation(){
         return 1;
     }
     using namespace rmgxr::native_stereo_probe;
+    if(gPresentedPaperPause)return 1; // Ordinary opaque game menu, retaining the configured HUD pose.
     if(gPresentedResidentTitleCard)return RMGXR_MENU_PRESENTATION_OPAQUE_CARD; // Opaque card plus authored colour beyond the quad.
     if(gPresentedPaperStart)return RMGXR_MENU_PRESENTATION_START_SCREEN;
     return gPureRasterMenu?1:0;

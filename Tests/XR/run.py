@@ -100,8 +100,15 @@ for suffix in selected:
         assert not re.search(r'gSharedPhase|gDP\.|VI_ORIGIN|findBuffer', title), (
             'Nintendo startup backdrop: next-frame drawing state must not veto the displayed card')
         renderer = (gl/'RMGXRNativeStereoProbe.h').read_text()
-        require(renderer, r'gPresentedResidentTitleCard\s*=\s*PresentedResidentTitleCard\(presented\)[^;]*;\s*gPresentedPaperStart\s*=[^;]*;\s*if\s*\(\s*!force\s*&&\s*!gPresentedResidentTitleCard',
-                'recognize the displayed card before deferring presentation of queued world work')
+        require(renderer, r'gPresentedResidentTitleCard\s*=\s*PresentedResidentTitleCard\(presented\)[^;]*;\s*gPresentedPaperStart\s*=[^;]*;'
+                          r'\s*gPresentedPaperPause\s*=\s*!force\s*&&\s*paper_dialogue::PauseScreen\([^;]*;\s*'
+                          r'if\s*\(\s*!force\s*&&\s*!alreadyDeferred\s*&&\s*!gPresentedResidentTitleCard\s*&&\s*!gPresentedPaperStart\s*&&\s*!gPresentedPaperPause\s*&&\s*'
+                          r'gMixedRealityMode==1[^{]*\{[^}]*gMrRasterMenu\.PendingSky\(',
+                'recognize the displayed card before holding a verified split sky for one VI')
+        require(renderer, r'if\s*\(\s*!force\s*&&\s*!gPresentedResidentTitleCard\s*&&\s*!gPresentedPaperStart\s*&&\s*!gPresentedPaperPause\s*&&\s*SourceCompletionEnabled\(\)',
+                'exclude startup and pause screens from source completion')
+        require(bridge, r'if\s*\(gPresentedPaperPause\)\s*return\s+1\s*;',
+                'use the configured HUD for the complete Paper Mario pause book')
         require(bridge, r'if\s*\(gPresentedResidentTitleCard\)\s*return\s+RMGXR_MENU_PRESENTATION_OPAQUE_CARD',
                 'report the opaque card to the host')
         host = (root/'Source/RMG/XR/DirectEyeFrame.inl').read_text()

@@ -16,6 +16,9 @@
 #include "RMGXRSceneCameraLock.h"
 #include "RMGXRDisplayListCamera.h"
 #include "RMGXRPaperDialogue.h"
+#include "RMGXRPaperRoomSky.h"
+#include "RMGXRPaperActors.h"
+#include "RMGXRPaperTabletopHide.h"
 #include "RMGXRFrameEnvironment.h"
 #include "RMGXRRasterPanorama.h"
 #include "RMGXRFlatRepeat.h"
@@ -157,7 +160,17 @@ inline void PublishFrame(bool force=false,const FrameBuffer* presented=nullptr);
 inline bool gExternalTargets = false;
 inline bool gMrMetadataPending=true;
 inline ::rmgxr::camera_lock::Tracker gSceneCameraLock;
-inline unsigned gMixedRealityMode=0;inline bool gMixedRealityHideBackdrop=true;
+inline unsigned gMixedRealityMode=0,gMixedRealityHideBackdrop=mixed_reality::HideMrBackdrop;
+inline void ApplyBackdropPolicy(const RMGXRDirectEyeFrame& frame){
+    const unsigned mode=mixed_reality::ClampMode(frame.mixedRealityMode);
+    const unsigned flags=frame.mixedRealityHideBackdrop;
+    if(mode!=gMixedRealityMode || flags!=gMixedRealityHideBackdrop){
+        LOG(LOG_MINIMAL,"XR backdrop mode=%u visibility flags=%u hide sky=%u",
+            mode,flags,unsigned(mixed_reality::Hide(mode,flags)));
+        gMixedRealityMode=mode;
+        gMixedRealityHideBackdrop=flags;
+    }
+}
 inline std::uint32_t gMixedRealityKeyRgb=mixed_reality::DefaultKeyRgb;
 inline bool SourceCompletionEnabled(){
  return gCompleteSourceFrame&&gExternalTargets&&gMixedRealityMode==0;
@@ -170,6 +183,20 @@ inline GLuint gHudFramebuffer=0;
 inline unsigned gHudWidth=0,gHudHeight=0;
 inline std::uint64_t gDirectHudDraws=0;
 inline paper_dialogue::Frame gPaperDialogue;
+inline paper_tabletop::RoomSky gPaperSky;
+inline camera::Matrix gPaperSkyAdjustment{};
+inline void FinishPaperStage(){
+    gPaperSky.measureEntrance=false;
+    if(!gPaperSky.Finish())return;
+    if(!gPaperSky.locked){
+        if(gPaperSky.previewEntrance)gSceneCameraLock.PreviewField(gPaperSky.sampledView);
+        return;
+    }
+    const auto& view=gPaperSky.lockedView;
+    gSceneCameraLock.PlaceLockedField(view);
+    LOG(LOG_MINIMAL,"Paper Mario Tabletop field centred origin=(%.2f %.2f %.2f) sky=(%.2f %.2f %.2f) half-width=%.2f",
+        view[12],view[13],view[14],gPaperSky.anchor[12],gPaperSky.anchor[13],gPaperSky.anchor[14],gPaperSky.halfWidth);
+}
 inline paper_dialogue::Speaker gPaperSpeaker;
 inline bool gNativeCamera = false;
 inline std::array<camera::Matrix,2> gNativeClipFromGameView{};
@@ -181,7 +208,9 @@ inline bool gTargetsReady = false;
 inline bool gClearPending = true;
 inline bool gFrameHasDraws = false;
 inline ::rmgxr::source_surround::Tracker gSourceSurround;
-inline bool gPureRasterMenu=false,gPresentedResidentTitleCard=false,gPresentedPaperStart=false;inline mixed_reality::RasterMenu gMrRasterMenu;
+inline bool gPureRasterMenu=false,gPresentedResidentTitleCard=false,gPresentedPaperStart=false;
+inline bool gPresentedPaperPause=false;
+inline mixed_reality::RasterMenu gMrRasterMenu;
 inline bool gSeenStereoGeometryThisFrame = false;
 inline bool gPublishedValid = false;
 inline std::uint32_t gRenderBank = 0U;
@@ -276,15 +305,50 @@ inline screen_attachment::Actors gScreenActors;
 inline screen_attachment::ShadowPair gScreenShadow;
 inline screen_attachment::OpticalRun gOpticalRun;
 inline uint64_t SharedRomKey();
-inline bool gPaperTabletopCamera=false;
+inline void ReportRoomLock(const camera::Matrix& view){
+    gPaperSky.Lock(view);
+    auto& room=paper_tabletop::camera.room;
+    LOG(LOG_MINIMAL,"Paper Mario Hybrid locked area=%d map=%d entry=%d samples=%u view=(%.3f %.3f %.3f) origin=(%.2f %.2f %.2f) scripted=%d",
+        room.area,room.map,room.entry,room.samples,view[2],view[6],view[10],view[12],view[13],view[14],int(room.scripted));
+}
 inline void ApplySceneCameraPolicy(unsigned mode){
     const auto rom=SharedRomKey();
-    const bool tabletop=mode==3&&rom==paper_dialogue::UsRom;
-    if(tabletop!=gPaperTabletopCamera){gSceneCameraLock.Reset();gPaperTabletopCamera=tabletop;}
+    if(paper_tabletop::camera.Select(mode,rom)){
+        gSceneCameraLock.Reset();gPaperSky={};
+        LOG(LOG_MINIMAL,"Paper Mario Tabletop black panel auto-hide %s (pipeline %016llx)",
+            paper_tabletop::camera.active?"on":"off",
+            static_cast<unsigned long long>(paper_tabletop::CameraPolicy::BlackPanel));
+    }
+    const bool tabletop=paper_tabletop::camera.active;
+    const paper_dialogue::Memory ram{RDRAM,RDRAMSize+1U};
+    auto& room=paper_tabletop::camera.room;
+    if(tabletop)paper_tabletop::camera.carrier.Update(ram);
+    if(paper_tabletop::camera.hybrid&&room.Update(ram)){
+        gSceneCameraLock.Reset();gPaperSky={};
+        // A map transition has a complete incoming stage before the game
+        // hands back control. Measure one original pass without borrowing
+        // fresh eye textures. The runtime keeps the preceding complete pair.
+        gPaperSky.previewEntrance=room.phase==paper_tabletop::RoomCamera::Phase::Arriving;
+        gPaperSky.measureEntrance=gPaperSky.previewEntrance&&gMixedRealityMode==1;
+        LOG(LOG_MINIMAL,"Paper Mario Hybrid framing area=%d map=%d entry=%d door=%d cutaway=%d",
+            room.area,room.map,room.entry,int(room.doorPan),int(room.cutaway));
+    }
     const bool dialogue=(mode==1||mode==camera_lock::FollowYaw)&&camera_lock::MarioDialogue(rom,RDRAM,RDRAMSize+1u);
     const auto focus=mode==camera_lock::FollowYaw?camera_lock::ReadMarioFocus(rom,RDRAM,RDRAMSize+1u):camera_lock::MarioFocus{};
-    gSceneCameraLock.Policy(mode==3?2:mode,rom,dialogue,focus);
-    gSceneCameraLock.SetBattleScene(tabletop&&paper_dialogue::BattleScene({RDRAM,RDRAMSize+1U}));
+    // Paper Mario supplies its own detector. Other games need only the
+    // accepted source camera. Policy is also called for metadata, never
+    // advance shot timers here.
+    const auto previousTable=gSceneCameraLock.TableMode();
+    gSceneCameraLock.Policy(tabletop?paper_tabletop::CameraLock(mode):mode,rom,dialogue,focus);
+    if(previousTable!=gSceneCameraLock.TableMode())
+        LOG(LOG_MINIMAL,"Tabletop camera mode=%u rom=%016llx",gSceneCameraLock.TableMode(),static_cast<unsigned long long>(rom));
+    gSceneCameraLock.SetBattleScene(tabletop&&paper_dialogue::BattleScene(ram),paper_tabletop::BattleView);
+    camera::Matrix held;
+    if(paper_tabletop::camera.hybrid&&room.HoldOnInput()&&gSceneCameraLock.HoldLastView(held)){
+        room.phase=paper_tabletop::RoomCamera::Phase::Locked;
+        ReportRoomLock(held);
+        FinishPaperStage();
+    }
 }
 inline ::rmgxr::deferred_clear::Pending gPreparationClear;
 inline ::rmgxr::deferred_clear::Key PreparationClearKey(){return {SharedRomKey(),gDP.colorImage.address,gDP.depthImageAddress,VI.width,VI.height};}
@@ -318,7 +382,7 @@ inline void DestroyTargets()
     frame_environment::Local().Reset();
     ResetVisitedBoard();DestroyFlatRepeat();DestroyRasterPanorama();DestroySharedPanorama();DestroyEnvironmentCanvas();
 
-    gSourceSurround.Reset(); gPureRasterMenu=gPresentedResidentTitleCard=gPresentedPaperStart=false;gMrRasterMenu={};overlay::gRetainedMenu.Reset();overlay::gRasterTextMenu.Reset();
+    gSourceSurround.Reset(); gPureRasterMenu=gPresentedResidentTitleCard=gPresentedPaperStart=gPresentedPaperPause=false;gMrRasterMenu={};overlay::gRetainedMenu.Reset();overlay::gRasterTextMenu.Reset();
     overlay::FinishScreenObjectFrame();overlay::gSharedPhase.Reset();::rmgxr::frame_base::current.Reset();ResetSharedLens();camera::gForcedProjection.EndFrame();
 
     ResetCompatibility();
@@ -331,14 +395,14 @@ inline void DestroyTargets()
             glDeleteFramebuffers(2, gEyeFramebuffers[bank].data());
     }
 
-    gSceneCameraLock.Reset();gPaperTabletopCamera=false;gExternalTargets = false;gMrMetadataPending=true;gMixedRealityMode=0;gMixedRealityHideBackdrop=true;
+    gSceneCameraLock.Reset();paper_tabletop::camera={};gExternalTargets = false;gMrMetadataPending=true;gMixedRealityMode=0;gMixedRealityHideBackdrop=mixed_reality::HideMrBackdrop;
     gMixedRealityKeyRgb=mixed_reality::DefaultKeyRgb;
     gNativeCamera = false; gNativeClipFromGameView = {};
     ::rmgxr::backdrop_screen::current={};
     ::rmgxr::source_epoch::current.Reset();
     gDirectHudDraws=0;gHudFramebuffer=0;gHudWidth=gHudHeight=0;gHeadPositionGame={};
     gDirectSerial = gDirectPairs = 0;
-    gPaperDialogue={};gPaperSpeaker={};
+    gPaperDialogue={};gPaperSpeaker={};gPaperSky={};gPaperSkyAdjustment={};
     kEyeWidth = 1600; kEyeHeight = 1200;
     gEyeFramebuffers = {};
     gEyeColorTextures = {};
@@ -363,6 +427,7 @@ inline bool EnsureTargets(bool hud=false)
     if (!Enabled())
         return false;
     if (DirectEnabled()) {
+        if(gPaperSky.measureEntrance)return false;
         RMGXRDirectEyeFrame frame; frame.requestHud=hud?1:0;
         // No sidecar allocation or draw when runtime ownership is unavailable.
         if (!gBeginDirectEye || !gBeginDirectEye(gDirectUser, &frame) ||
@@ -378,7 +443,7 @@ inline bool EnsureTargets(bool hud=false)
         }
         for (unsigned eye=0;eye<2;++eye)
             std::copy(frame.clipFromPlane[eye],frame.clipFromPlane[eye]+16,gDirectProjection[eye].begin());
-        ApplySceneCameraPolicy(frame.gameCameraLock);gMixedRealityMode=mixed_reality::ClampMode(frame.mixedRealityMode);gMixedRealityHideBackdrop=frame.mixedRealityHideBackdrop!=0;
+        ApplySceneCameraPolicy(frame.gameCameraLock);ApplyBackdropPolicy(frame);
         gMixedRealityKeyRgb=frame.mixedRealityKeyRgb;
         gManualPlaneDistance=frame.manualPlaneDistance;gManualPlaneWidth=frame.manualPlaneWidth;gManualGameUnits=frame.manualGameUnitsPerMetre;
         ::rmgxr::backdrop_screen::Set(frame.backgroundScreen!=0,frame.clipFromBackground,frame.backgroundCopies,frame.backgroundParallax);
@@ -635,7 +700,9 @@ inline bool PrepareNativeCamera(GLint program,bool geometry,std::array<camera::M
     }
     auto&orthographic=overlay::gSharedPhase.orthographicWorld;
     if(!gEnvironmentDraw&&!rasterGeometry&&!billboard&&!manual_draw::current.active&&orthographic.Matches(&gSP.matrix.projection[0][0],gDP.colorImage.address)){
-        if(!orthographic.observed){gSceneCameraLock.Observe(orthographic.pose.data());orthographic.observed=true;}
+        if(!orthographic.observed||(gSceneCameraLock.Interactive()&&gDP.otherMode.depthCompare&&gDP.otherMode.depthUpdate)){
+            gSceneCameraLock.Observe(orthographic.pose.data());orthographic.observed=true;
+        }
         const auto inverse=(orthographic.shadow||orthographic.decal)?camera::Multiply(orthographic.inverse,orthographic.shadowDepth):orthographic.inverse;
         for(unsigned eye=0;eye<2;++eye)transforms[eye]=camera::Multiply(camera::Multiply(gNativeClipFromGameView[eye],gSceneCameraLock.Correction()),inverse);
         static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"1.21B ORTHOGRAPHIC-WORLD: depth-tested rigid tilted camera; true native geometry, source unchanged");return true;
@@ -703,11 +770,43 @@ inline bool PrepareNativeCamera(GLint program,bool geometry,std::array<camera::M
     }
     if(gSceneCameraLock.Enabled()&&!gEnvironmentDraw&&!rasterGeometry&&!billboard&&!fitCamera&&gDP.colorImage.width==VI.width&&gDP.colorImage.address!=gDP.depthImageAddress){
         camera::Matrix cameraView;
-        if(recoveredForcedMatrix){
+        if(gSceneCameraLock.Interactive()&&!manual_draw::current.active&&!RSP.LLE&&gSP.matrix.modelViewi<32){
+            const auto bank=gSP.matrix.modelViewi;
+            const float* p=&gSP.matrix.projection[0][0];
+            const float* combined=&gSP.matrix.combined[0][0];
+            const float* root=&gSP.matrix.modelView[0][0][0];
+            const float* draw=&gSP.matrix.modelView[bank][0][0];
+            const bool depth=gDP.otherMode.depthCompare&&gDP.otherMode.depthUpdate;
+            const bool forward=p[11]>0&&p[3]==0&&p[7]==0&&p[15]==0&&p[12]==0&&p[13]==0;
+            if(gStageOverlayParams&&(gDP.otherMode.depthCompare||recoveredForcedMatrix||p[15]!=0))
+                gSceneCameraLock.ObserveDepth(*gStageOverlayParams,inverse);
+            if(gSP.matrix.rmgxrDmaMatrix[bank]){
+                // Only the actual parent bank after an exact recombination.
+                // Child products and future banks are not camera sources.
+                if(bank==0&&std::equal(root,root+16,combined)&&
+                   camera_lock::BakedView(combined,cameraView,true))
+                    gSceneCameraLock.ObserveLens(cameraView);
+            }else if(recoveredForcedMatrix){
+                if(camera_lock::ForcedView(combined,cameraView))
+                    gSceneCameraLock.ObserveLens(cameraView,true);
+            }else if(!forward&&camera_lock::BakedView(p,cameraView)){
+                const bool local=std::abs(std::hypot(p[3],p[7],p[11])-1.f)>.005f;
+                gSceneCameraLock.ObserveLens(cameraView,false,local);
+            }else if(!gSP.matrix.rmgxrForcedCombined){
+                if(!bank&&p[11]<0&&gDP.otherMode.depthCompare&&!gDP.otherMode.depthUpdate)
+                    gSceneCameraLock.ObserveSurface(draw);
+                gSceneCameraLock.ObserveModel(root,draw,bank!=0,forward,depth);
+            }
+        }else if(recoveredForcedMatrix){
             if(!manual_draw::current.active&&::rmgxr::camera_lock::ForcedView(&gSP.matrix.combined[0][0],cameraView))
                 gSceneCameraLock.Observe(cameraView.data());
         }else if(::rmgxr::camera_lock::ProjectionView(&gSP.matrix.projection[0][0],cameraView)){
             gSceneCameraLock.Observe(cameraView.data());
+            if(paper_tabletop::camera.hybrid&&(paper_tabletop::camera.room.world||
+               paper_tabletop::camera.room.phase==paper_tabletop::RoomCamera::Phase::Arriving)&&
+               gStageOverlayParams&&gSP.matrix.modelViewi==0&&gDP.otherMode.depthCompare&&
+               gDP.otherMode.depthUpdate&&!manual_draw::current.active&&!RSP.LLE)
+                gPaperSky.Observe(*gStageOverlayParams,&gSP.matrix.projection[0][0],cameraView);
         }else if(gSP.matrix.modelViewi==0&&!gSP.matrix.rmgxrForcedCombined&&!gSP.matrix.rmgxrDmaMatrix[0]){
             if(gSceneCameraLock.WantsDisplayListView()){
                 const auto address=camera_lock::displayListCamera.TakeView(RDRAM,RDRAMSize+1u);
@@ -811,14 +910,27 @@ inline void ApplyEyeScissor(const GLint viewport[4], const GLint scissor[4])
 #include "BillboardDetect.inl"
 inline bool SourceEpochSupported(){return IS_GL_FUNCTION_VALID(ColorMaski);}
 #include "NativeSourceEpoch.inl"
-inline bool PaperDialogueEnabled(){
+inline bool PaperLockedWorldTarget(){
     return gSceneCameraLock.Enabled() && gNativeCamera && !stereo_window::Enabled() &&
         SharedRomKey()==paper_dialogue::UsRom && VI.width==320 && two_d::LogicalHeight(VI.height)==240 &&
         gDP.colorImage.width==VI.width && gDP.colorImage.address!=gDP.depthImageAddress &&
         !manual_draw::current.active;
 }
+inline bool PaperOffstageActor(){
+    if(!paper_tabletop::camera.active || gSP.matrix.modelViewi!=1 || !PaperLockedWorldTarget())return false;
+    const paper_dialogue::Memory ram{RDRAM,RDRAMSize+1U};
+    constexpr auto playerY=paper_dialogue::PlayerStatus+0x2c;
+    const auto& carrier=paper_tabletop::camera.carrier;
+    const bool world=ram.Half(paper_dialogue::CurrentGameMode)==paper_tabletop::RoomCamera::World;
+    if(!ram.Contains(playerY,4) || (!world && !carrier.present))return false;
+    const auto* combiner=CombinerInfo::get().getCurrent();
+    const float* translation=gSP.matrix.modelView[1][3];
+    return combiner && paper_tabletop::OffstageActor(gDP.otherMode._u64,combiner->getKey().getMux(),
+        gSP.geometryMode,world ? translation[1]-ram.Float(playerY) : 0.f,
+        ::rmgxr::eye_cull::current,&carrier,translation);
+}
 inline void ObservePaperDialogueHud(const std::array<float,4>& source){
-    if(!PaperDialogueEnabled())return;
+    if(!PaperLockedWorldTarget())return;
     const auto mode=gDP.otherMode._u64;
     gPaperDialogue.Scope(gDirectSerial,gDP.colorImage.address);
     const auto* combiner=CombinerInfo::get().getCurrent();
@@ -832,8 +944,10 @@ inline void ObservePaperDialogueHud(const std::array<float,4>& source){
             static_cast<const std::uint8_t*>(p.elements)[n]:static_cast<const std::uint16_t*>(p.elements)[n];
         if(i>=p.verticesCount)continue;
         const auto& v=p.vertices[i];
-        if(v.modify||!std::isfinite(v.w)||v.w<=0)continue;
-        gPaperDialogue.Geometry(mode,source[0]*v.x/v.w+source[2],source[1]*v.y/v.w+source[3]);
+        if(v.modify)continue;
+        const auto& vp=gSP.viewport;
+        gPaperDialogue.ClipVertex(mode,v.x,v.y,v.w,
+            {vp.vscale[0],vp.vscale[1],vp.vtrans[0],vp.vtrans[1]},SCREEN_SIZE_DIM*.5f,source);
     }
 }
 #include "NativeHudDraw.inl"
@@ -909,6 +1023,36 @@ inline void ProbeScreenDepth(GLint program,unsigned eye,const camera::Matrix&exp
 
 #include "NativeStereoWindow.inl"
 #include "NativeSilhouetteDepth.inl"
+inline void RefreshBackdropState(){
+    if(!gMrMetadataPending||!gBeginDirectEye)return;
+    RMGXRDirectEyeFrame metadata;metadata.requestStateOnly=1;
+    if(!gBeginDirectEye(gDirectUser,&metadata)||metadata.version!=RMGXR_DIRECT_EYE_ABI)return;
+    ApplySceneCameraPolicy(metadata.gameCameraLock);
+    ApplyBackdropPolicy(metadata);
+    gMrMetadataPending=false;
+}
+
+inline bool PaperSkyCopy(){
+    const auto& tile=raster_panorama::drawTile;
+    return tile.valid && gDP.otherMode.cycleType==G_CYC_COPY &&
+        gDP.textureImage.format==G_IM_FMT_CI && gDP.textureImage.size==G_IM_SIZ_8b &&
+        SharedRomKey()==paper_dialogue::UsRom &&
+        mixed_reality::PaperSkyStrip(gDP.textureImage.width,tile.pixels);
+}
+
+inline bool VerifiedSkyPrefix(bool cpuPresentation,bool sourceImage,bool late,bool backgroundOnly){
+    if(cpuPresentation||sourceImage||late||manual_draw::current.active||overlay::gSharedPhase.world||
+       gDP.otherMode.depthCompare||gDP.otherMode.depthUpdate||gDP.otherMode.cycleType!=G_CYC_COPY||
+       gDP.textureImage.format!=G_IM_FMT_CI||gDP.textureImage.size!=G_IM_SIZ_8b)return false;
+    // Preserve the game's own first-frame signature. Other titles need an
+    // unambiguous background command and a preceding world, never just CI8.
+    if(SharedRomKey()==paper_dialogue::UsRom)return PaperSkyCopy();
+    if(!overlay::SharedCandidate()||gPureRasterMenu||overlay::gSharedPhase.geometry)return false;
+    return mixed_reality::SharedSkyStrip(raster_panorama::drawTile,gRasterPreviousWorld,backgroundOnly,
+        VI.width,VI.height,gDP.textureImage.address,gDP.textureImage.width,
+        gDP.colorImage.address,gDP.colorImage.size,gDP.depthImageAddress);
+}
+
 #include "NativeSourceBand.inl"
 #include "NativeLayerColorProbe.inl"
 class ScopedHunterTint
@@ -962,6 +1106,18 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
         return pass;
     });};
 
+    // Paper Mario clears the four margins separately. Keep those writes on
+    // the flat framebuffer used by the desktop and headset screen, without
+    // projecting black borders into the tabletop or its HUD.
+    if(primitiveRect && manual_draw::current.sourceOnly){
+        inspector::RouteReason(inspector::Reason::PaperBorder);
+        GLint program=0;
+        glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+        ResetStereoPass(program);
+        observedDraw();
+        return;
+    }
+
     if(Enabled()&&DirectEnabled()&&route!=2&&stereoGeometry&&!rasterGeometry&&!copyPass&&!RSP.LLE&&!manual_draw::current.active&&!gEnvironmentDraw&&!gDP.otherMode.depthCompare&&!gDP.otherMode.depthUpdate&&gStageOverlayParams&&model_backdrop::EmptyProjectiveLayer(*gStageOverlayParams)){
         if(route!=1)observedDraw();return;
     }
@@ -988,9 +1144,20 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
         observedDraw();return;
     }
     const bool mainMrTarget=gDP.colorImage.width==VI.width&&gDP.colorImage.address!=gDP.depthImageAddress;
-    if(gMrMetadataPending&&Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&gBeginDirectEye){
-        RMGXRDirectEyeFrame metadata;metadata.requestStateOnly=1;
-        if(gBeginDirectEye(gDirectUser,&metadata)&&metadata.version==RMGXR_DIRECT_EYE_ABI){ApplySceneCameraPolicy(metadata.gameCameraLock);gMixedRealityMode=mixed_reality::ClampMode(metadata.mixedRealityMode);gMixedRealityHideBackdrop=metadata.mixedRealityHideBackdrop!=0;gMrMetadataPending=false;}
+    if(Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass)RefreshBackdropState();
+    if(gPaperSky.measureEntrance&&mainMrTarget&&!copyPass){
+        if(stereoGeometry&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&route!=2&&
+           gStageOverlayParams&&gSP.matrix.modelViewi==0&&gDP.otherMode.depthCompare&&
+           gDP.otherMode.depthUpdate&&!manual_draw::current.active&&!RSP.LLE){
+            camera::Matrix view;
+            const auto* projection=&gSP.matrix.projection[0][0];
+            if(camera_lock::ProjectionView(projection,view)){
+                gSceneCameraLock.Observe(view.data());
+                gPaperSky.Observe(*gStageOverlayParams,projection,view);
+            }
+        }
+        if(route!=1)observedDraw();
+        return;
     }
     // A source-camera window must bypass all native reprojection, cached-eye
     // substitution and panorama/UI routing. Synthetic preclip expansion has
@@ -1002,13 +1169,29 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
         GLint program=0;glGetIntegerv(GL_CURRENT_PROGRAM,&program);
         if(DispatchStereoWindow(program,observedDraw,ndcGeometry,route,mainMrTarget,copyPass,stereoGeometry&&!hudDraw&&!rasterBackdrop&&!rasterGeometry&&!veilDraw))return;
     }
-    if(Enabled()&&DirectEnabled()&&gMixedRealityMode==1)gMrRasterMenu.Observe(gDP.colorImage.address,mainMrTarget,copyPass,primitiveRect,authoredFullRect);
-    const bool mrReady=gMixedRealityMode!=0&&Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&EnsureTargets();
+    // A VI can split a verified sky prefix from the world.
+    // Keep the flat source draw. Hidden strips alone must not borrow eyes
+    // and replace the last complete scene and its pose with a key-only pair.
+    const bool skyPrefix=gMixedRealityMode==1&&primitiveRect&&mainMrTarget&&!copyPass&&
+        VerifiedSkyPrefix(cpuPresentation,sourceImageBackground,lateRasterBackdrop,
+            route==0&&rasterBackdrop&&!hudDraw&&!veilDraw&&!stereoGeometry&&!rasterGeometry&&
+            !fullSourceImage&&!authoredFullRect&&!ndcGeometry&&!gScreenAttachmentDraw);
+    const bool paperSky=skyPrefix&&SharedRomKey()==paper_dialogue::UsRom;
+    if(Enabled()&&DirectEnabled()&&gMixedRealityMode==1)
+        gMrRasterMenu.Observe(gDP.colorImage.address,mainMrTarget,copyPass,primitiveRect,authoredFullRect,skyPrefix);
+    const bool hiddenSkyPrefix=skyPrefix&&mixed_reality::Hide(gMixedRealityMode,gMixedRealityHideBackdrop);
+    const bool mrReady=gMixedRealityMode!=0&&Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&!hiddenSkyPrefix&&EnsureTargets();
     const auto mrSourceOnly=[&]{
-        if(gMixedRealityMode==1&&overlay::SharedCandidate())
-            overlay::gSharedPhase.ObserveHiddenBackdrop(gMixedRealityMode,two_d::Resolve({route,copyPass,stereoGeometry,rasterGeometry,rasterBackdrop,hudDraw,veilDraw}));
-        if(mrReady&&ClearTargetsIfNeeded())gFrameHasDraws=true;if(route!=1){GLint program=0;glGetIntegerv(GL_CURRENT_PROGRAM,&program);ResetStereoPass(program);observedDraw();}};
-    if(Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&mixed_reality::Skip(gMixedRealityMode,gMixedRealityHideBackdrop&&!manual_draw::current.active,false,gEnvironmentDraw||gEnvironmentRasterCanvasDraw||gProjectiveSkyDraw||::rmgxr::mixed_raster::opaqueCapture,false)){mrSourceOnly();return;}
+        if(overlay::SharedCandidate()){
+            const auto sourceRole=two_d::Resolve({route,copyPass,stereoGeometry,rasterGeometry,rasterBackdrop,hudDraw,veilDraw});
+            if(gMixedRealityMode==0&&sourceRole==two_d::Role::Background)overlay::gSharedPhase.Backdrop();
+            else overlay::gSharedPhase.ObserveHiddenBackdrop(gMixedRealityMode,sourceRole);
+        }
+        if((mrReady||(gMixedRealityMode==0&&EnsureTargets()))&&ClearTargetsIfNeeded())gFrameHasDraws=true;
+        if(route!=1){GLint program=0;glGetIntegerv(GL_CURRENT_PROGRAM,&program);ResetStereoPass(program);observedDraw();}
+    };
+    const unsigned hideFlags=manual_draw::current.active?0u:gMixedRealityHideBackdrop;
+    if(Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&mixed_reality::Skip(gMixedRealityMode,hideFlags,false,gEnvironmentDraw||gEnvironmentRasterCanvasDraw||gProjectiveSkyDraw||::rmgxr::mixed_raster::opaqueCapture,false)){mrSourceOnly();return;}
 
     if(!copyPass&&!manual_draw::current.active&&Enabled()&&DirectEnabled()&&overlay::ReflectedSceneViewport()){
         inspector::RouteReason(inspector::Reason::Hud);
@@ -1098,7 +1281,7 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     }
     const auto role=two_d::Resolve({route,copyPass,stereoGeometry,rasterGeometry,rasterBackdrop,hudDraw,veilDraw});
     if(!manual_draw::current.active&&route!=2&&!copyPass&&(role==two_d::Role::Background||role==two_d::Role::Ui||stereoGeometry||rasterGeometry)&&
-       gPreparationClear.Matches(PreparationClearKey())&&gDirectHudDraws==0&&EnsureTargets()){
+       !hiddenSkyPrefix&&gPreparationClear.Matches(PreparationClearKey())&&gDirectHudDraws==0&&EnsureTargets()){
         std::array<float,4>color{};
         if(gPreparationClear.Take(PreparationClearKey(),color)&&::rmgxr::frame_base::current.Queue(gDP.colorImage.address,color)){
             gClearPending=true;ClearTargetsIfNeeded();
@@ -1110,7 +1293,19 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
         if(DrawCachedColorDepth(sourceProgram)){inspector::RouteReason(inspector::Reason::CachedDepthImage);drawOriginal();return;}
     }
 
-    if(Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&mixed_reality::Skip(gMixedRealityMode,gMixedRealityHideBackdrop&&!manual_draw::current.active,role==two_d::Role::Background,gEnvironmentDraw,role==two_d::Role::Veil)){mrSourceOnly();return;}
+    // Paper Mario submits the flat sky as pre-world CI8 strips. Filter them
+    // before either repeat path or the single-plane fallback can paint eyes.
+    // Preserve late overlays, framebuffer images and depth-bearing scenery.
+    bool skyStrip=false;
+    if(gMixedRealityMode==0&&(hideFlags&mixed_reality::HideNativeSky)&&role==two_d::Role::Background&&
+       primitiveRect&&!cpuPresentation&&!sourceImageBackground&&!lateRasterBackdrop&&!overlay::gSharedPhase.world&&
+       !gDP.otherMode.depthCompare&&!gDP.otherMode.depthUpdate&&raster_panorama::drawTile.valid){
+        const auto& tile=raster_panorama::drawTile;
+        skyStrip=(gRasterPreviousWorld&&(flat_repeat::Valid(tile,VI.width,VI.height)||
+            raster_panorama::Eligible(tile.command,VI.width,VI.height)))||
+            PaperSkyCopy();
+    }
+    if(Enabled()&&DirectEnabled()&&mainMrTarget&&!copyPass&&mixed_reality::Skip(gMixedRealityMode,hideFlags,role==two_d::Role::Background,gEnvironmentDraw,role==two_d::Role::Veil,skyStrip)){mrSourceOnly();return;}
     ObserveCpuCanvasWorld(role,route);
     if(::rmgxr::telephoto::TraceEnabled()&&role==two_d::Role::Ui)++::rmgxr::telephoto::diagnostics.hudRoutes;
     const char*trace=rmgxr::frame_environment::Get(rmgxr::frame_environment::Key::TRACE_2D);
@@ -1138,13 +1333,22 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
             if(gEnvironmentRasterCanvasDraw&&gNativeCamera&&gExternalTargets&&EnsureTargets()&&ClearTargetsIfNeeded()&&DrawEnvironmentCanvas(program,observedDraw)){CompatibilityNative();gSeenStereoGeometryThisFrame=true;drawOriginal();return;}
             if(::rmgxr::hud_interleave::pixelProbe)::rmgxr::hud_interleave::pixelProbe(0,program,ndcGeometry);
             if(CaptureModelCard(observedDraw,ndcGeometry,route))return;
-            if(!lateRasterBackdrop&&(DrawFlatRepeat(program,observedDraw,ndcGeometry,route)||DrawRasterPanorama(program,observedDraw,ndcGeometry,route))){
+            // Supply a local override only to the game's sky strips. Preserve
+            // the original UVs, scroll, repetition and every other backdrop.
+            std::array<camera::Matrix,2> skyClips;
+            const std::array<camera::Matrix,2>* sky=nullptr;
+            if(paperSky&&mrReady&&gNativeCamera&&gPaperSky.ready&&gPaperSkyAdjustment[15]==1.f){
+                const auto plane=gPaperSky.Plane(gPaperSkyAdjustment);
+                for(unsigned e=0;e<2;++e)skyClips[e]=camera::Multiply(gNativeClipFromGameView[e],plane);
+                sky=&skyClips;
+            }
+            if(!lateRasterBackdrop&&(DrawFlatRepeat(program,observedDraw,ndcGeometry,route,sky)||(!sky&&DrawRasterPanorama(program,observedDraw,ndcGeometry,route)))){
                 drawOriginal();
                 if(::rmgxr::hud_interleave::pixelProbe)::rmgxr::hud_interleave::pixelProbe(2,program,ndcGeometry);
                 return;
             }
             CaptureVisitedBackdrop(program,observedDraw,ndcGeometry);
-            DrawSharedBackdrop(program,observedDraw,ndcGeometry,route,gradientBand,sourceImageBackground,fullSourceImage,authoredRasterBackdrop,cpuPresentation,lateRasterBackdrop);
+            DrawSharedBackdrop(program,observedDraw,ndcGeometry,route,gradientBand,sourceImageBackground,fullSourceImage,authoredRasterBackdrop,cpuPresentation,lateRasterBackdrop,sky);
             if(::rmgxr::hud_interleave::pixelProbe)::rmgxr::hud_interleave::pixelProbe(2,program,ndcGeometry);
             return;
         }
@@ -1211,7 +1415,7 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     projectionTiming.Stop();
     if(nativeCamera&&stereoGeometry&&!rasterGeometry&&!billboard&&!gEnvironmentDraw)DrawSplitBase();
     if(::rmgxr::telephoto::TraceEnabled()&&(stereoGeometry||rasterGeometry)){auto&d=::rmgxr::telephoto::diagnostics;d.nativeOk+=nativeCamera;d.nativeFailed+=!nativeCamera;}
-    if(nativeCamera&&stereoGeometry&&!rasterGeometry&&!gEnvironmentDraw)PublishSourceBandSky();
+    if(nativeCamera&&stereoGeometry&&!rasterGeometry&&!gEnvironmentDraw&&!mixed_reality::Hide(gMixedRealityMode,gMixedRealityHideBackdrop))PublishSourceBandSky();
     if(nativeCamera)FinalizeVisitedBoard();
     if(nativeCamera&&stereoGeometry&&!rasterGeometry&&!hudDraw&&!gEnvironmentDraw&&gStageOverlayParams)AttachModelCard(*gStageOverlayParams,nativeTransforms);
     if(nativeCamera&&stereoGeometry&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&!RSP.LLE&&!manual_draw::current.active){
@@ -1258,7 +1462,11 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     if (projectEyeScissor) glGetIntegerv(GL_SCISSOR_BOX, scissor);
     const bool cullEligible=nativeRasterPair&&stereoGeometry&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&!gScreenDepthDraw&&!gScreenAttachmentDraw&&!gCameraBackdropDraw&&!gPrimitiveRasterDraw&&!gPrimitiveSurfaceDraw&&!gCoplanarLayerDraw&&!manual_draw::current.active&&!RSP.LLE&&!gSP.matrix.rmgxrForcedCombined&&gDP.otherMode.depthSource==G_ZS_PIXEL;
     const auto eyeVisible=cullEligible&&::rmgxr::eye_cull::Enabled()?::rmgxr::eye_cull::Visible(nativeTransforms):std::array<bool,2>{true,true};
-    if (mirrorToEyes&&!canvasRendered) {
+    const bool offstageActor = nativeRasterPair && route==1 && stereoGeometry && !rasterGeometry &&
+                               !RSP.LLE && PaperOffstageActor();
+    if (offstageActor) {
+        inspector::RouteReason(inspector::Reason::PaperOffstageActor);
+    } else if (mirrorToEyes&&!canvasRendered) {
         inspector::RouteReason(inspector::Reason::StereoCallbacks);
         if(nativeCamera){CompatibilityNative();}
         if (flipWinding) {
@@ -1393,12 +1601,29 @@ inline void TraceTelephotoFrame(bool sourceDraws){
 
 inline void PublishFrame(bool force,const FrameBuffer* presented)
 {
+    const bool alreadyDeferred=gDeferSourcePresent;
     gDeferSourcePresent=false;
     gPresentedResidentTitleCard=PresentedResidentTitleCard(presented)||(presented&&PaperLogoMode());
     gPresentedPaperStart=presented&&paper_dialogue::StartScreen(SharedRomKey(),{RDRAM,RDRAMSize+1U});
+    // Pause tabs, help text and perspective pages must all use one finished
+    // source image, even on VI repeats and split-buffer swaps. A forced source
+    // completion is not a desktop swap. Keep the world detector independent.
+    gPresentedPaperPause=!force&&paper_dialogue::PauseScreen(SharedRomKey(),{RDRAM,RDRAMSize+1U});
+    // With the backdrop shown, keep the unfinished eye pair for at most
+    // one more VI so the world paints over its own sky. Never defer a menu,
+    // an already displayed target, HUD content, or a second boundary.
+    if(!force&&!alreadyDeferred&&!gPresentedResidentTitleCard&&!gPresentedPaperStart&&!gPresentedPaperPause&&
+       gMixedRealityMode==1&&gCompleteSourceFrame&&gExternalTargets&&gFrameHasDraws&&gDirectPairs&&
+       !gDirectHudDraws&&!overlay::gSharedPhase.world&&gMrRasterMenu.skyStrips&&REG.VI_ORIGIN){
+        const auto* displayed=frameBufferList().findBuffer(*REG.VI_ORIGIN&0xffffffU);
+        if(displayed&&gMrRasterMenu.PendingSky(displayed->m_startAddress)){
+            gDeferSourcePresent=true;
+            return;
+        }
+    }
     // A completed card needs the just-rendered desktop image. A pending
     // world buffer can be completed later, after this presentation.
-    if(!force&&!gPresentedResidentTitleCard&&!gPresentedPaperStart&&SourceCompletionEnabled()){
+    if(!force&&!gPresentedResidentTitleCard&&!gPresentedPaperStart&&!gPresentedPaperPause&&SourceCompletionEnabled()){
         const unsigned origin=REG.VI_ORIGIN?(*REG.VI_ORIGIN&0xffffffU):0;
         const auto*displayed=REG.VI_ORIGIN?frameBufferList().findBuffer(origin):nullptr;
         gDeferSourcePresent=gSourceCompletion.Defer(displayed!=nullptr,displayed?displayed->m_startAddress:0);
@@ -1441,7 +1666,19 @@ inline void PublishFrame(bool force,const FrameBuffer* presented)
     if(gMixedRealityMode!=2&&!mixed_reality::Hide(gMixedRealityMode,gMixedRealityHideBackdrop)&&!gPureRasterMenu)CompleteDeferredMixedSky(); // Far-depth-only sky completion, never over menus.
     FinishModelCard();
     CaptureFrameImageBoundary(); // Explicit bounded pixel evidence, off in normal playback.
-    gSceneCameraLock.EndFrame();if(gPureRasterMenu&&!gPaperTabletopCamera)gSceneCameraLock.Reset();
+    const bool wasLocked=gSceneCameraLock.Locked();
+    gSceneCameraLock.EndFrame([](const camera::Matrix& view){
+        if(!paper_tabletop::camera.hybrid)return true;
+        auto& room=paper_tabletop::camera.room;
+        if(!room.Accept(view))return false;
+        ReportRoomLock(view);
+        return true;
+    },sourceDraws);
+    if(gSceneCameraLock.TableMode()==tabletop::Hybrid&&wasLocked!=gSceneCameraLock.Locked())
+        LOG(LOG_MINIMAL,"Tabletop Interactive %s serial=%llu",gSceneCameraLock.Locked()?"locked":"reframing",static_cast<unsigned long long>(gDirectSerial));
+    if(paper_tabletop::camera.hybrid&&(paper_tabletop::camera.room.world||gPaperSky.measureEntrance||
+       paper_tabletop::camera.room.phase==paper_tabletop::RoomCamera::Phase::Arriving))FinishPaperStage();
+    if(gPureRasterMenu&&!paper_tabletop::camera.active&&!gSceneCameraLock.TableMode())gSceneCameraLock.Reset();
     gMrRasterMenu={};
     gHudSegment.Reset(); // A final raster segment remains ordinary HUD; never carry it into another source frame.
     gWorldLensHistory.EndFrame(sourceDraws);

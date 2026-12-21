@@ -4,6 +4,7 @@
 
 #include <QWidget>
 #include <QTimer>
+#include <string>
 
 #include "3rdParty/mupen64plus-video-GLideN64/src/RMGXRHunterAPI.h"
 
@@ -33,6 +34,7 @@ public:
     ~HunterControlDialog() override;
     bool requestSourceCapture(unsigned frames = 0);
     bool confirmDiscardEdits();
+    void setGameScope(const std::string& romTitle, bool running);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -73,6 +75,8 @@ private:
     void filterTable();
     void syncDocumentControls();
     void stopPreview();
+    void showOfflineProfile();
+    bool offlineProfile = false;
     bool embedded = false;
     RMGXRHunterState lastState{};
 
@@ -106,6 +110,7 @@ private:
     QPushButton* nextButton = nullptr;
     QPushButton* refreshButton = nullptr;
     QPushButton* captureTraceButton = nullptr;
+    QPushButton* panicResetButton = nullptr;
     QPushButton* resetOverrideButton = nullptr;
     QPushButton* saveProfileButton = nullptr;
     QPushButton* reloadProfileButton = nullptr;

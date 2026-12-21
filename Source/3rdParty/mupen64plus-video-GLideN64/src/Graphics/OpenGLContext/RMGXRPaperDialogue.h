@@ -61,15 +61,28 @@ inline constexpr std::uint32_t BattlePrintContext=0x8029fa60U;
 inline constexpr std::uint32_t BattleSpeechClosed=0x8029fa68U;
 inline constexpr std::uint32_t BattleSpeakingActor=0x8029fa74U;
 inline constexpr int BattleGameMode=8;
+// GameStatus.context (US). state_step_battle changes it only after the
+// last field draws, and state_step_end_battle changes it back on return.
+inline constexpr std::uint32_t GameContext=0x80074024U+0x70;
 inline bool BattleScene(const Memory& ram) {
     const int mode=ram.Half(CurrentGameMode);
-    return mode==BattleGameMode||mode==9; // EndBattle still renders the arena.
+    return (mode==BattleGameMode||mode==9)&&ram.Byte(GameContext)==1;
 }
 
 inline unsigned PrintState(const Memory& ram,std::uint32_t context,std::uint32_t closed){
     if(!ram.Contains(context,0x510)||ram.Word(context+0x504)!=closed||ram.Word(closed)!=0)return 0;
     const auto state=ram.Byte(context+0x4f8);
     return state<=14?state:0;
+}
+
+// US pause book. The last complete page stays visible during unpause until
+// field rendering resumes. Tab rotations are perspective draws in both eyes.
+// Unlike the title and file select, the book belongs on the player's HUD.
+inline constexpr int PauseGameMode=10, UnpauseGameMode=11;
+inline bool PauseScreen(std::uint64_t rom,const Memory& ram){
+    if(rom!=UsRom)return false;
+    const int mode=ram.Half(CurrentGameMode);
+    return mode==PauseGameMode || mode==UnpauseGameMode;
 }
 
 inline bool StartScreen(std::uint64_t rom,const Memory& ram){
@@ -146,7 +159,8 @@ struct Frame {
     unsigned colour=0,hud=0;
     bool body=false,tip=false,foreignHud=false;
     std::array<float,4> bounds{2,2,-2,-2};
-    Tail tail{.35f,.2f};
+    Tail tail{};
+    float tipLeft=0,tipRight=0;
 
     void Scope(std::uint64_t nextSerial,unsigned nextColour) {
         if(serial==nextSerial&&colour==nextColour)return;
@@ -168,10 +182,29 @@ struct Frame {
         foreignHud=true;
         return false;
     }
+    // The observer sees the original triangle vertices, before GLideN64's
+    // viewport transform and quarter-pixel rounding. The raster-to-HUD
+    // transform used by the shader only applies *after* that transform.
+    void ClipVertex(std::uint64_t mode,float x,float y,float w,
+                    const std::array<float,4>& viewport,float halfScreen,
+                    const std::array<float,4>& source){
+        if(!std::isfinite(w)||w<=0)return;
+        const float px=std::floor((x*viewport[0]+viewport[2]*w)*4.f)*.25f/w;
+        const float py=std::floor((-y*viewport[1]+viewport[3]*w)*4.f)*.25f/w;
+        Geometry(mode,(px/halfScreen-1.f)*source[0]+source[2],
+                      (py/halfScreen-1.f)*source[1]+source[3]);
+    }
     void Geometry(std::uint64_t mode,float x,float y) {
         if(!std::isfinite(x)||!std::isfinite(y)||std::abs(x)>1.25f||std::abs(y)>1.25f)return;
         if(mode==TailMode){
-            if(!tip||y<tail[1]){tail={x,y};tip=true;}
+            // Two triangles share a short bottom edge. Its midpoint stays
+            // the same when the game mirrors the tail or repeats a vertex.
+            if(!tip||y<tail[1]){
+                tipLeft=tipRight=x;tail={x,y};tip=true;
+            }else if(y==tail[1]){
+                tipLeft=std::min(tipLeft,x);tipRight=std::max(tipRight,x);
+                tail[0]=(tipLeft+tipRight)*.5f;
+            }
         }else if(mode==BodyMode||mode==FadeBodyMode){
             bounds[0]=std::min(bounds[0],x);
             bounds[1]=std::min(bounds[1],y);
@@ -181,13 +214,18 @@ struct Frame {
     }
     bool Anchor(std::uint64_t expectedSerial,std::uint64_t allHud,Tail& out,float speakerX=0) const{
         if(serial!=expectedSerial||hud!=allHud||foreignHud||!body)return false;
-        out=tail;
-        if(!tip&&bounds[0]<bounds[2]&&bounds[1]<bounds[3]){
+        if(tip){out=tail;return true;}
+        if(!std::isfinite(speakerX))return false;
+        if(bounds[0]<bounds[2]&&bounds[1]<bounds[3]){
             // The opening/closing animation can omit the tail. Its authored
             // attachment point scales with the bubble outline.
             const float margin=.12f*(bounds[2]-bounds[0]);
             out={std::clamp(speakerX,bounds[0]+margin,bounds[2]-margin),
                  bounds[1]-.24f*(bounds[3]-bounds[1])};
+        }else{
+            // Some transitions emit only the fill. Follow the message
+            // printer's horizontal origin instead of assuming a side.
+            out={std::clamp(speakerX,-1.f,1.f),.2f};
         }
         return true;
     }

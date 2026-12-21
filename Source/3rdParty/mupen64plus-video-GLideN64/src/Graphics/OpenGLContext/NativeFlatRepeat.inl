@@ -39,7 +39,7 @@ void main(){color=texture(canvas,uv);}
  }
  if(!good){DestroyFlatRepeat();gFlatRepeatFailed=true;return false;}return true;
 }
-template<class Draw>bool DrawFlatRepeat(GLint program,Draw&&draw,bool ndc,unsigned route){
+template<class Draw>bool DrawFlatRepeat(GLint program,Draw&&draw,bool ndc,unsigned route,const std::array<camera::Matrix,2>* sky=nullptr){
  const char*flag=::rmgxr::frame_environment::Get(::rmgxr::frame_environment::Key::FLAT_REPEAT);
  if(!flag||flag[0]!='1'||route==2||ndc||!gRasterPreviousWorld||overlay::gSharedPhase.world||!gNativeCamera||!gExternalTargets||
     gDP.otherMode.depthCompare||gDP.otherMode.depthUpdate||(!raster_panorama::drawTile.command.screenStrip&&gDP.otherMode.cycleType!=G_CYC_COPY)||gDP.colorImage.width!=VI.width||gDP.colorImage.address==gDP.depthImageAddress)return false;
@@ -57,7 +57,8 @@ template<class Draw>bool DrawFlatRepeat(GLint program,Draw&&draw,bool ndc,unsign
  if(enabled<0||matrix<0||mapping<0||(c.screenStrip&&textureOffset<0)||!EnsureTargets())return false;
  std::array<camera::Matrix,2>planes{};camera::Matrix inverse{};const bool lens=gSharedLens.Get(SharedRomKey(),inverse);
  for(unsigned e=0;e<2;++e){
-  if(::rmgxr::backdrop_screen::current.enabled)planes[e]=::rmgxr::backdrop_screen::current.clip[e];
+  if(sky)planes[e]=(*sky)[e];
+  else if(::rmgxr::backdrop_screen::current.enabled)planes[e]=::rmgxr::backdrop_screen::current.clip[e];
   else if(lens){if(!backdrop::RotationOnly(inverse,gNativeClipFromGameView[e],planes[e]))return false;}
   else {planes[e]=gDirectProjection[e];if(planes[e][15]<=.000001f)return false;for(float v:planes[e])if(!std::isfinite(v))return false;}
  }
