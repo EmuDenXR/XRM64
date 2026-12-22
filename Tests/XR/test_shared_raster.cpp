@@ -112,6 +112,11 @@ int main(){
    assert(plane.Object(o::DmaMenuScope(),lens,119.75f,137,8));
    assert(plane.Native(o::DmaMenuScope(),lens,.771776917f,112,131,8));
    if(clipped){
+    // A matching stage sprite offscreen at another height must not close
+    // the pass, nor should a visible item away from the learned origin.
+    plane.Record({-23.f,80.f,0.f,100.f},o::ScreenObjectStyle());
+    plane.Record({150.f,12.75f,173.f,32.75f},o::ScreenObjectStyle());
+    assert(!plane.closed);
     // After native geometry the same clipped piece must still end the pass.
     assert(!o::ScreenObjectWorld(sprite)&&!plane.pending);
    }else plane.Record(rows.anchor,12);

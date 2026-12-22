@@ -1,17 +1,16 @@
-"""Compile and run Qt UI compatibility checks from MSYS2 UCRT64."""
+"""Qt UI compatibility and per-game widget checks from MSYS2 UCRT64."""
 from pathlib import Path
-import os, shlex, shutil, subprocess
-root = Path(__file__).resolve().parents[2]
-compiler = shutil.which("g++")
-if not compiler:
-    raise SystemExit("Run in MSYS2 UCRT64 with g++ on PATH.")
-out = root / "Tests/UI/results"
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_tools import ROOT, compile_test, qt_flags, run_fixture
+
+out = ROOT / "Tests/UI/results"
 out.mkdir(exist_ok=True)
-flags = shlex.split(subprocess.check_output(
-    ["pkg-config", "--cflags", "--libs", "Qt6Widgets"], text=True))
-exe = out / "test_xr_presentation.exe"
-subprocess.run([compiler, "-std=c++17", "-I" + str(root / "Source/RMG"),
-                str(root / "Tests/UI/test_xr_presentation.cpp"), *flags,
-                "-o", str(exe)], check=True)
-subprocess.run([str(exe)], check=True,
-               env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+flags = qt_flags()
+for test in (ROOT / "Tests/UI/test_xr_presentation.cpp",
+             ROOT / "Tests/XR/test_banjo_fix_widget.cpp"):
+    exe = out / (test.stem + ".exe")
+    compile_test("-std=c++17", "-I" + str(ROOT / "Source"),
+                 "-I" + str(ROOT / "Source/RMG"), test, *flags, "-o", exe)
+    run_fixture(exe)

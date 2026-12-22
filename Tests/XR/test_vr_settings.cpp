@@ -689,6 +689,29 @@ int main(int argc,char**argv){
    assert(d.xrGameCameraLockComboBox->currentData().toInt()==4);
    assert(d.xrGameCameraLockComboBox->currentText()=="Follow game camera (yaw only)");
   }
+  {
+   // Restore Normal after a saved Yaw Only selection. The menu rows and
+   // persisted IDs intentionally differ for other modes.
+   SettingsDialog d;
+   const auto camera=SettingsID::GUI_XR_GameCameraLock;
+   auto* menu=d.xrGameCameraLockComboBox;
+   assert(menu->currentData().toInt()==4);
+   d.on_xrWorldResetButton_clicked();
+   assert(menu->currentText()=="Game camera: follow normally"&&menu->currentData().toInt()==0);
+   assert(XR::cameraLock==0&&CoreSettingsGetIntValue(camera)==4);
+   menu->setCurrentIndex(menu->findData(4));
+   d.loadDefaultVRSettings();
+   assert(menu->currentData().toInt()==0&&XR::cameraLock==0);
+   assert(CoreSettingsGetIntValue(camera)==4);
+   d.saveVRSettings();
+   assert(CoreSettingsGetIntValue(camera)==0);
+  }
+  {
+   SettingsDialog d;
+   assert(d.xrGameCameraLockComboBox->currentData().toInt()==0);
+   assert(XR::quest::QuickSettings{}.camera==0);
+   std::cout<<"Camera defaults PASS: saved Yaw Only, World reset and Restore Defaults, preview before save, Normal on reopen and Quest\n";
+  }
   values=globals;
   const auto profile=RMGVRSettings::ProfileSection(paperMd5);
   const auto oldBattle=profile+"-Battle";

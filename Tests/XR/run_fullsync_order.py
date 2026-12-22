@@ -4,12 +4,15 @@ This checks CPU submission/readback ordering, not GPU accuracy or ROM scoring.
 The previous ordering must fail the same fixture (negative control).
 """
 from pathlib import Path
-import os
+import sys
 import subprocess
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / 'Tests/UI'))
+from fixture_tools import compile_test
+
 source = root / 'Source/3rdParty/mupen64plus-video-GLideN64/src/gDP.cpp'
-text = source.read_text()
+text = source.read_text(encoding='utf-8')
 start = text.index('void gDPFullSync()')
 end = text.index('\nvoid gDPTileSync()', start)
 body = text[start:end]
@@ -19,7 +22,7 @@ fixture = r'''
 #include <cstdint>
 #include <iostream>
 #include <vector>
-#include "@PROBEHEADER@"
+#include "TinyCopyProbe.h"
 using u32=uint32_t;
 std::uint8_t ram[256]{},*RDRAM=ram;u32 RDRAMSize=255;
 namespace Config { enum {ctDisable=0,ctSync=1,cdDisable=0}; }
@@ -70,8 +73,6 @@ int main(){
  return failures?1:0;
 }
 '''
-env = dict(os.environ)
-env['PATH'] = 'C:/msys64/ucrt64/bin;C:/msys64/usr/bin;' + env['PATH']
 old_order = '''\tif (config.frameBufferEmulation.copyAuxToRDRAM != 0) {
 \t\tframeBufferList().copyAux();
 \t\tframeBufferList().removeAux();
@@ -84,10 +85,11 @@ previous = body[:begin] + old_order + '\n' + body[finish:]
 for label, implementation, expected in [('fixed', body, 0), ('previous', previous, 1)]:
     cpp = out / f'fullsync_order_{label}.cpp'
     exe = out / f'fullsync_order_{label}.exe'
-    cpp.write_text(fixture.replace('@BODY@', implementation).replace('@PROBEHEADER@',
-        (root / 'Source/3rdParty/RMGXRDiagnostics/TinyCopyProbe.h').as_posix()))
-    subprocess.run(['g++', '-std=c++17', str(cpp), '-o', str(exe)], env=env, check=True)
-    result = subprocess.run([str(exe)], env=env, capture_output=True, text=True)
+    cpp.write_text(fixture.replace('@BODY@', implementation), encoding='utf-8')
+    compile_test('-std=c++17', '-I'+str(root / 'Source/3rdParty/RMGXRDiagnostics'),
+                 cpp, '-o', exe)
+    result = subprocess.run([exe], capture_output=True, text=True, timeout=20, cwd=out)
     print(label, result.stdout.strip(), flush=True)
-    assert result.returncode == expected, result.stderr
+    if result.returncode != expected or not result.stdout.startswith('failures='):
+        raise RuntimeError(f'{label} exited {result.returncode}: {result.stderr}')
 print('PASS: production FullSync ordering and failing previous-order control')

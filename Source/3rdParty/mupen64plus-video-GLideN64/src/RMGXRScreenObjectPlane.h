@@ -13,9 +13,13 @@ inline bool CompatibleLens(const float*a,const float*b,bool allowDolly){
  return std::abs(oldB-newB)<=std::max(1.f,std::abs(oldB))*.00001f;
 }
 struct UiPiece {
- std::uint64_t style=0;float width=0,height=0;
- bool Matches(const std::array<float,4>&r,std::uint64_t key)const{
+ std::uint64_t style=0;float width=0,height=0,left=0,top=0;
+ bool SameShape(const std::array<float,4>&r,std::uint64_t key)const{
   return style&&key==style&&std::abs((r[2]-r[0])-width)<=.5f&&std::abs((r[3]-r[1])-height)<=.5f;
+ }
+ bool Matches(const std::array<float,4>&r,std::uint64_t key)const{
+  // Animated scene items can share both the material and size of a HUD icon.
+  return SameShape(r,key)&&std::abs(r[0]-left)<=1.5f&&std::abs(r[1]-top)<=1.5f;
  }
 };
 struct Plane {
@@ -23,7 +27,7 @@ struct Plane {
  bool active=false,drained=false,closed=false,ambiguous=false,configured=false,stablePass=false,planarWitness=false,planarInvalid=false;unsigned pending=0,samples=0;
  unsigned witnessStart=0;
  std::array<std::array<float,4>,192>objects{};std::array<std::uint64_t,192>styles{};std::uint64_t hudStyle=0;std::array<float,4>hudAnchor{};
- std::array<UiPiece,32>hudPieces{};unsigned hudPieceCount=0;
+ std::array<UiPiece,32>hudPieces{};unsigned hudPieceCount=0,viewportWidth=0,viewportHeight=0;
  std::uint64_t scope=0;std::array<float,16>projection{};float depth=0,top=0,bottom=0,prefixTop=1e9f,prefixBottom=-1e9f;
  std::array<std::array<float,2>,8>bands{};
  void Reset(){*this={};}
@@ -65,10 +69,20 @@ struct Plane {
   // A learned HUD style can also occur in the stage prefix. Interpret it as
   // a pass boundary only after this frame supplies native scene geometry.
   if(stablePass&&planarWitness){bool anchor=true;
-   if(hudStyle){anchor=style==hudStyle&&std::abs((rect[2]-rect[0])-(hudAnchor[2]-hudAnchor[0]))<=.5f&&
+   if(hudStyle){
+    // The row can slide beyond the edge during a zoom. A matching sprite
+    // in the middle of the scene is not evidence of this row.
+    const bool sameEdge=hudAnchor[3]<=viewportHeight*.25f ? rect[3]<=viewportHeight*.25f : rect[1]>=viewportHeight*.75f;
+    anchor=sameEdge&&style==hudStyle&&std::abs((rect[2]-rect[0])-(hudAnchor[2]-hudAnchor[0]))<=.5f&&
     std::abs((rect[3]-rect[1])-(hudAnchor[3]-hudAnchor[1]))<=.5f;}
    else for(unsigned i=0;i<4;++i)anchor&=std::abs(rect[i]-hudAnchor[i])<=.5f;
-   for(unsigned i=0;i<hudPieceCount&&!anchor;++i)anchor=hudPieces[i].Matches(rect,style);
+   // A row can start with alternate artwork scrolled fully off either side.
+   // Relax X only for an icon learned at the row origin, on the same line.
+   const bool clippedRow=(rect[2]<=0||rect[0]>=viewportWidth)&&std::abs(rect[1]-hudAnchor[1])<=1.5f;
+   for(unsigned i=0;i<hudPieceCount&&!anchor;++i){
+    const auto&piece=hudPieces[i];
+    anchor=piece.Matches(rect,style)||(clippedRow&&piece.Matches(hudAnchor,style)&&piece.SameShape(rect,style));
+   }
    if(anchor)closed=true;}
  }
  bool Object(std::uint64_t key,const float*p,float t,float b,float gap){
@@ -83,11 +97,12 @@ struct RowHistory {
  void Configure(Plane&plane,std::uint64_t key,unsigned w,unsigned h,const float*p){
   const bool same=game==key&&width==w&&height==h&&CompatibleLens(projection.data(),p,known&&style!=0);
   if(!same){*this={};game=key;width=w;height=h;std::copy(p,p+16,projection.begin());}
-  plane.configured=true;plane.stablePass=known;plane.hudAnchor=anchor;plane.hudStyle=style;plane.hudPieces=pieces;plane.hudPieceCount=pieceCount;
+  plane.configured=true;plane.stablePass=known;plane.viewportWidth=w;plane.viewportHeight=h;
+  plane.hudAnchor=anchor;plane.hudStyle=style;plane.hudPieces=pieces;plane.hudPieceCount=pieceCount;
  }
  void LearnPiece(const std::array<float,4>&rect,std::uint64_t key){
   if(!key)return;for(unsigned i=0;i<pieceCount;++i)if(pieces[i].Matches(rect,key))return;
-  if(pieceCount<pieces.size())pieces[pieceCount++]={key,rect[2]-rect[0],rect[3]-rect[1]};
+  if(pieceCount<pieces.size())pieces[pieceCount++]={key,rect[2]-rect[0],rect[3]-rect[1],rect[0],rect[1]};
  }
  bool Observe(const Plane&plane){
   if(!plane.planarWitness||plane.planarInvalid||plane.ambiguous||!plane.pending||plane.samples<4)return false;
@@ -104,9 +119,14 @@ struct RowHistory {
    for(unsigned i=1;i<4;++i){const auto&b=plane.objects[n+i];row&=std::abs(b[0]-(a[0]+step*i))<=1.5f&&
     std::abs(b[1]-a[1])<=.5f&&std::abs(b[3]-a[3])<=.5f&&std::abs((b[2]-b[0])-w)<=.5f&&plane.styles[n+i]==plane.styles[n];}
    if(row){anchor=a;style=plane.styles[n];known=true;
-    // Learn only artwork following a newly proved UI row in a complete native
-    // frame. Auxiliary health/dialog pieces can delimit UI when the row hides.
-    for(unsigned i=n;i<plane.samples;++i)LearnPiece(plane.objects[i],plane.styles[i]);return true;}
+    // Replace stale artwork only on a newly proved row. Keep one row cell
+    // so repeated meter slots leave capacity for health/dialog anchors.
+    pieceCount=0;LearnPiece(a,style);
+    for(unsigned i=n+1;i<plane.samples;++i){
+     if(style&&pieces[0].SameShape(plane.objects[i],plane.styles[i]))continue;
+     LearnPiece(plane.objects[i],plane.styles[i]);
+    }
+    return true;}
   }
   return false;
  }

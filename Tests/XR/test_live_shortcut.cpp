@@ -27,8 +27,8 @@ int main(int argc,char**argv){
     int legacyTab=0;
     QObject::connect(&legacy,&UserInterface::EventFilter::on_EventFilter_KeyPressed,
         [&](QKeyEvent*key){if(key->key()==Qt::Key_Tab)++legacyTab;});
-    window.show();window.activateWindow();QApplication::setActiveWindow(&window);
-    QTest::qWait(20);container->setFocus();
+    window.show();window.activateWindow();
+    assert(QTest::qWaitForWindowActive(&window,2000));container->setFocus();
     QTest::keyClick(container,Qt::Key_Tab);
     assert(legacyTab==0); // Container navigation swallowed the previous route.
     int toggles=0;
@@ -53,7 +53,17 @@ int main(int argc,char**argv){
     action->setEnabled(true);
     QDialog dialog(&window);auto*form=new QVBoxLayout(&dialog);
     auto*field=new QLineEdit(&dialog);form->addWidget(field);form->addWidget(new QLineEdit(&dialog));
-    dialog.setModal(true);dialog.show();QApplication::setActiveWindow(&dialog);field->setFocus();QTest::qWait(20);
+    dialog.setModal(true);dialog.show();dialog.activateWindow();
+    assert(QTest::qWaitForWindowActive(&dialog,2000));field->setFocus();
     QTest::keyClick(field,Qt::Key_Tab);assert(toggles==4);
-    std::cout<<"Tab shortcut PASS: old container route reproduced; VR/Flat key dispatch, repeat suppression, disabled state and settings-dialog focus\n";
+    assert(rmgxr::live_mode::Take()==-1);
+    dialog.close();window.activateWindow();
+    assert(QTest::qWaitForWindowActive(&window,2000));container->setFocus();
+    // No rendering tick between the two events. The second event must
+    // reverse the pending switch and preserve the selected 2D screen mode.
+    rmgxr::live_mode::active=1;
+    QTest::keyClick(container,Qt::Key_Tab);
+    QTest::keyClick(container,Qt::Key_Tab);
+    assert(toggles==6&&rmgxr::live_mode::Take()==1&&rmgxr::live_mode::Take()==-1);
+    std::cout<<"Tab shortcut PASS: old container route reproduced; VR/Flat key dispatch, repeat suppression, disabled state, settings-dialog focus and rapid toggle after closing\n";
 }

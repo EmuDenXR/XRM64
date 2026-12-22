@@ -78,6 +78,49 @@ int main(){using namespace rmgxr::screen_object;
   assert(mixed.Object(11,lens,10,30,8));
   mixed.Record({18,10,41,30},12);assert(mixed.closed);
  }
+ // Post-native stage items can reuse the render state and dimensions of
+ // earlier UI artwork. Only their screen locations differ. The initial
+ // history is synthetic, the following bounds come from frames 25995..26000.
+ {
+  RowHistory rows;Plane stage;
+  auto start=[&]{
+   stage.Reset();rows.Configure(stage,7,320,240,lens);
+   stage.Pending(11,lens,143.5f,160.75f);
+   assert(stage.Native(11,lens,.771776915f,122.6f,165,8));
+   stage.drained=true;
+  };
+  auto meter=[&]{
+   for(float x:{18.75f,48.75f,77.75f,106.75f})stage.Record({x,11.75f,x+23,31.75f},12);
+  };
+  start();meter();
+  stage.Record({10,10,33,30},63);
+  stage.Record({10,10,27.25f,27.25f},128);
+  stage.Record({10,10,29.5f,23.5f},128);
+  assert(rows.Observe(stage)&&rows.pieceCount==4);
+  auto item=[&](std::array<float,4> rect,std::uint64_t key){
+   stage.Record(rect,key);
+   assert(!stage.closed&&stage.Object(11,lens,rect[1],rect[3],8));
+   assert(stage.depth==.771776915f);
+  };
+  start();
+  item({83.5f,142.5f,100.75f,159.75f},128);
+  item({32.5f,146,52,159.5f},128);
+  item({248.5f,99.25f,271.5f,119.25f},63);
+  item({250.5f,113.25f,273.5f,133.25f},63);
+  stage.Record({331.5f,79.75f,346.75f,95},1032); // clipped coin
+  item({50.25f,71.5f,84,105.25f},1128);
+  assert(stage.Native(11,lens,.771747306f,90,140,8)); // transparent bubbles
+  item({299.5f,79.75f,314.75f,95},1032);
+  item({251.75f,140.75f,315,172},1256);
+  item({150,100,173,120},12); // same size and style as the meter, mid-scene
+  meter();assert(stage.closed);
+  stage.Record({61,26.5f,82,47.5f},32);
+  assert(rows.Observe(stage)&&rows.pieceCount==2);
+  start();
+  item({10,10,33,30},63); // obsolete location from the older row
+  stage.Record({61.25f,26.5f,82.25f,47.5f},32);
+  assert(stage.closed); // health icon still delimits a frame without the meter
+ }
  // Empty VI updates do not forget the proven boundary. It never supplies a depth.
  Plane empty;assert(!history.Observe(empty)&&history.known);history.Configure(empty,7,320,240,lens);assert(empty.stablePass&&!empty.active&&empty.depth==0);
  // New title, lens or viewport cannot inherit a pass boundary.

@@ -70,6 +70,8 @@ int main(int argc, char** argv)
     Write(install, profile, "my rule");
     Write(install, "Config/mupen64plus.cfg", "my settings");
     Write(install, "Save/Game/test.eep", "my save");
+    Write(install, "Save/State/test.st0", "my state");
+    Write(install, "Data/Textures/fixture/texture.png", "custom texture");
 
     const QDir rejectedBackup(directory.filePath("rejected-backup"));
     Write(payload, "Config/mupen64plus.cfg", "package settings");
@@ -94,6 +96,8 @@ int main(int argc, char** argv)
     assert(Read(install, profile) == "my rule");
     assert(Read(install, "Config/mupen64plus.cfg") == "my settings");
     assert(Read(install, "Save/Game/test.eep") == "my save");
+    assert(Read(install, "Save/State/test.st0") == "my state");
+    assert(Read(install, "Data/Textures/fixture/texture.png") == "custom texture");
 
     if (app.arguments().size() == 3) {
         const auto packagePath = app.arguments()[1];
@@ -109,6 +113,8 @@ int main(int argc, char** argv)
         assert(Read(install, profile) == "my rule");
         assert(Read(install, "Config/mupen64plus.cfg") == "my settings");
         assert(Read(install, "Save/Game/test.eep") == "my save");
+        assert(Read(install, "Save/State/test.st0") == "my state");
+        assert(Read(install, "Data/Textures/fixture/texture.png") == "custom texture");
     }
     return 0;
 }

@@ -1,15 +1,18 @@
 """Check actual target-switch/retirement bodies against producer lifetime guards."""
 from pathlib import Path
-import os
+import sys
 import subprocess
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / 'Tests/UI'))
+from fixture_tools import compile_test
+
 src = root / 'Source/3rdParty/mupen64plus-video-GLideN64/src'
 out = root / 'Tests/XR/results'
 out.mkdir(exist_ok=True)
 
 def function(path, first, following):
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     return text[text.index(first):text.index(following, text.index(first))]
 
 switch = function(src/'gDP.cpp', 'void gDPSetColorImage(', '\nvoid gDPSetTextureImage(')
@@ -59,16 +62,16 @@ reset();config.frameBufferEmulation.copyAuxToRDRAM=0;gDPSetColorImage(0,2,320,12
 std::cout<<"failures="<<failures<<"\n";return failures?1:0;
 }
 '''
-env = dict(os.environ)
-env['PATH'] = 'C:/msys64/ucrt64/bin;C:/msys64/usr/bin;' + env['PATH']
 hook = switch[switch.index('if (width <= 640'):switch.index('gDP.colorImage.format = format;')]
-assert switch.count(hook)==1
+if switch.count(hook)!=1:
+    raise RuntimeError('Expected one production retirement guard')
 wrong = switch.replace(hook,'').replace('\tframeBufferList().saveBuffer(', '\tframeBufferList().retireAuxiliaryCopyOnSwitch();\n\tframeBufferList().saveBuffer(',1)
 for label, body in [('fixed',switch),('late',wrong)]:
     cpp=out/f'auxiliary_close_{label}.cpp';exe=out/f'auxiliary_close_{label}.exe'
-    cpp.write_text(fixture.replace('@RETIRE@',retire).replace('@SWITCH@',body))
-    subprocess.run(['g++','-std=c++17',str(cpp),'-o',str(exe)],env=env,check=True)
-    r=subprocess.run([str(exe)],env=env,capture_output=True,text=True)
+    cpp.write_text(fixture.replace('@RETIRE@',retire).replace('@SWITCH@',body), encoding='utf-8')
+    compile_test('-std=c++17',cpp,'-o',exe)
+    r=subprocess.run([exe],capture_output=True,text=True,timeout=20,cwd=out)
     print(label,r.stdout.strip(),flush=True)
-    assert r.returncode==(1 if label=='late' else 0),r.stderr
+    if r.returncode!=(1 if label=='late' else 0) or not r.stdout.startswith('failures='):
+        raise RuntimeError(f'{label} exited {r.returncode}: {r.stderr}')
 print('PASS: production source state preserved until readback; late-read negative control fails')

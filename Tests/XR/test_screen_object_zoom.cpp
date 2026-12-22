@@ -26,7 +26,12 @@ int main(){namespace o=rmgxr::overlay;_putenv_s("RMG_XR_SHARED_2D","1");VI.width
  for(unsigned step=0;step<=64;++step){float p[16];std::copy(normal,normal+16,p);float amount=step/64.f;p[14]+=(zoom[14]-normal[14])*amount;p[15]+=(zoom[15]-normal[15])*amount;
   rmgxr::screen_object::Plane q;o::gScreenObjectRows.Configure(q,0,320,240,p);assert(q.stablePass&&q.hudStyle==style&&!q.active&&q.depth==0);
  }
- rmgxr::screen_object::Plane q;o::gScreenObjectRows.Configure(q,0,320,240,normal);assert(q.stablePass);q.Record({-37.25f,-23,-14.25f,-3},style+1);assert(!q.closed);q.Record({-37.25f,-23,0,-3},style);assert(!q.closed);q.Record({-37.25f,-23,-14.25f,-3},style);assert(q.closed);
+ rmgxr::screen_object::Plane q;o::gScreenObjectRows.Configure(q,0,320,240,normal);assert(q.stablePass);
+ q.Record({-37.25f,-23,-14.25f,-3},style);assert(!q.closed); // stage prefix
+ q.Witness();
+ q.Record({-37.25f,-23,-14.25f,-3},style+1);assert(!q.closed);
+ q.Record({-37.25f,-23,0,-3},style);assert(!q.closed);
+ q.Record({-37.25f,-23,-14.25f,-3},style);assert(q.closed);
  auto wrongLens=o::gScreenObjectRows;float other[16];std::copy(normal,normal+16,other);other[0]*=1.1f;wrongLens.Configure(q,0,320,240,other);assert(!q.stablePass);
  wrongLens=o::gScreenObjectRows;std::copy(normal,normal+16,other);other[14]-=10;wrongLens.Configure(q,0,320,240,other);assert(!q.stablePass);
  std::cout<<"Zoom object pass PASS:8 exact9787 scalar-envelope repetitions keep8prefix objects on liveW220/Z142 plane;3later stage sprites world;offscreen firstHUD132 closes pass and smiley162..170 stayHUD;65camera-dolly steps plus return retain roles only;wrong artwork style/size, FOV and depth-lens changes rejected\n";

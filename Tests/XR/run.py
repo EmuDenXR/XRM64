@@ -1,5 +1,7 @@
 """Windows UCRT64 regression runner, against the checked-out production source."""
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 import argparse, json, os, re, shutil, subprocess, shlex
 
 h = Path(__file__).resolve().parent
@@ -14,7 +16,15 @@ args.add_argument('--rotation-regression', action='store_true',
                   help='Require --gpu and check additional angles for backdrop coverage in both eyes.')
 args.add_argument('--only', help='Comma-separated registered fixture names; no silent omissions.')
 args.add_argument('--keep-going', action='store_true', help='Record every failure and return nonzero after all requested fixtures.')
+args.add_argument('--jobs', type=int, default=1, help='Parallel compilers with --keep-going. GPU execution stays serial.')
+args.add_argument('--report', type=Path, default=out/'latest.json')
 options = args.parse_args()
+if not __debug__:
+    args.error('Python assertions must be enabled')
+if options.jobs < 1 or (options.jobs > 1 and not options.keep_going):
+    args.error('Use positive --jobs and --keep-going for parallel tests')
+options.report.parent.mkdir(parents=True, exist_ok=True)
+options.report.write_text('[]\n', encoding='utf-8')
 if options.rotation_regression and not options.gpu:
     args.error('--rotation-regression requires --gpu')
 compiler = shutil.which('g++')
@@ -35,6 +45,8 @@ gpu = ['target_cursor_gpu','native_pair_gpu','split_raster_base_gpu','viewport_d
        'eye_veil_gpu',  'zelda_button_gpu', 'shared_hud_gpu',
        'shared_backdrop_gpu', 'raster_menu_gpu', 'source_epoch_gpu']
 cpu.append('gca_input')
+cpu.extend(['screen_object_plane', 'screen_object_dense', 'screen_object_transition',
+            'screen_object_ui', 'screen_object_zoom'])
 flags = []
 gpu.append('native_shade_gpu')
 gpu.append('cold_flat_vr_gpu')
@@ -42,6 +54,17 @@ cpu.append('planning_canvas')
 cpu.append('raster_dot_coverage')
 cpu.append('game_camera_zoom')
 cpu.append('frame_exchange')
+cpu.extend([
+    'clipped_menu', 'color_canvas_menu', 'early_depth_ui', 'exact_aux_readback',
+    'late_depth_image', 'late_ortho_panel', 'ordinary_raster_canvas', 'ortho_menu_model',
+    'pixel_panel_canvas', 'primitive_depth_routes', 'primitive_depth_sprite',
+    'projected_scissor', 'quest_projection', 'raster_hud_canvas', 'raster_model_panel',
+    'retained_menu', 'screen_image_ui', 'screen_sprite_stage', 'solid_gradient_banner',
+    'solid_panel_menu', 'source_copy_hud', 'sprite_image_canvas', 'sprite_world_raster',
+    'surface_upload_trace', 'telephoto_fit', 'tiny_copy_probe', 'view_plane_evidence',
+    'viewport_hud', 'visited_board', 'yoshi_item_depth', 'async_cadence',
+])
+gpu.extend(['native_depth_domain_gpu', 'visited_board_gpu'])
 if options.gpu:
     q = subprocess.run(['pkg-config', '--cflags', '--libs', 'Qt6OpenGL'],
                        env=env, capture_output=True, text=True, check=True)
@@ -54,7 +77,9 @@ if options.only:
     unknown = set(requested) - set(selected)
     if unknown: args.error('Unregistered or disabled fixtures: ' + ', '.join(sorted(unknown)))
     selected = list(dict.fromkeys(requested))
-for suffix in selected:
+gpu_lock = Lock()
+
+def check_source(suffix):
     if suffix == 'model_backdrop_admission':
         for drawer in ('opengl_BufferedDrawer.cpp','opengl_UnbufferedDrawer.cpp'):
             code=(gl/drawer).read_text()
@@ -118,37 +143,57 @@ for suffix in selected:
                 'fill the two OpenXR views around the card')
         require(host, r'if\s*\(directMrMode\s*&&\s*!titleBackdrop\)',
                 'MR cannot replace the already written title backdrop with the passthrough key')
-    name = 'test_'+suffix
-    env['RMG_XR_LEGACY_2D'] = ('0' if suffix in {
-        'shared_hud_gpu', 'shared_backdrop_gpu', 'raster_menu_gpu', 'tiled_panorama_gpu'} else '1')
-    exe = out/(name+'.exe')
-    command = [*common,
-               *(['-std=c++20', '-I'+str(root/'Source/RMG-Core')] if suffix == 'callback_logging' else []),
-               str(h/(name+'.cpp')),
-               *(flags if suffix in gpu else []), '-o', str(exe)]
-    if suffix == 'gca_input':
-        command += ['-I'+str(root/'Source'), '-I'+str(h/'stubs/gca')]
-    if suffix == 'rsp_task_compat':
-        command += ['-O2', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections', '-I'+str(root/'Source/3rdParty/mupen64plus-core/src')]
-    built = subprocess.run(command, env=env, capture_output=True, text=True)
-    (out/(name+'.build.log')).write_bytes((built.stdout+built.stderr).encode('utf-8'))
-    if built.returncode:
-        print(name, 'BUILD FAILED', built.stderr, flush=True)
-        results.append(dict(test=name, exit=built.returncode, stage='build'))
-        (out/'latest.json').write_bytes((json.dumps(results, indent=2)+'\n').encode('utf-8'))
-        if options.keep_going: continue
-        raise SystemExit(built.returncode)
-    extra = ['--rotation-regression'] if options.rotation_regression and suffix=='raster_menu_gpu' else []
+def run_fixture(suffix):
+    name = 'test_' + suffix
+    stage = 'source'
     try:
-        ran = subprocess.run([str(exe), *extra], env=env, capture_output=True, text=True, timeout=40)
-    except subprocess.TimeoutExpired:
-        ran = subprocess.CompletedProcess([str(exe)],124,'','Fixture exceeded 40 seconds')
-    print(name, ran.returncode, ran.stdout, ran.stderr, flush=True)
-    results.append(dict(test=name, exit=ran.returncode,
-                        stdout=ran.stdout, stderr=ran.stderr))
-    (out/'latest.json').write_bytes((json.dumps(results, indent=2)+'\n').encode('utf-8'))
-    if ran.returncode and not options.keep_going:
-        raise SystemExit(ran.returncode)
+        check_source(suffix)
+        local = dict(env)
+        local['RMG_XR_LEGACY_2D'] = ('0' if suffix in {
+            'shared_hud_gpu', 'shared_backdrop_gpu', 'raster_menu_gpu', 'tiled_panorama_gpu'} else '1')
+        exe = out/(name+'.exe')
+        command = [*common,
+                   *(['-std=c++20', '-I'+str(root/'Source/RMG-Core')] if suffix == 'callback_logging' else []),
+                   str(h/(name+'.cpp')),
+                   *(flags if suffix in gpu else []), '-UNDEBUG', '-o', str(exe)]
+        if suffix == 'gca_input':
+            command += ['-I'+str(root/'Source'), '-I'+str(h/'stubs/gca')]
+        if suffix == 'rsp_task_compat':
+            command += ['-O2', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections', '-I'+str(root/'Source/3rdParty/mupen64plus-core/src')]
+        stage = 'build'
+        params = dict(env=local, capture_output=True, text=True, errors='replace')
+        built = subprocess.run(command, **params, timeout=240)
+        (out/(name+'.build.log')).write_text(built.stdout+built.stderr, encoding='utf-8')
+        if built.returncode:
+            return dict(test=name, exit=built.returncode, stage=stage, stdout=built.stdout, stderr=built.stderr)
+        stage = 'run'
+        extra = ['--rotation-regression'] if options.rotation_regression and suffix=='raster_menu_gpu' else []
+        if suffix in gpu:
+            with gpu_lock:
+                ran = subprocess.run([str(exe), *extra], **params, timeout=60)
+        else:
+            ran = subprocess.run([str(exe)], **params, timeout=40)
+        return dict(test=name, exit=ran.returncode, stage=stage, stdout=ran.stdout, stderr=ran.stderr)
+    except subprocess.TimeoutExpired as error:
+        return dict(test=name, exit=124, stage=stage, stderr=f'Timed out after {error.timeout}s')
+    except Exception as error:
+        return dict(test=name, exit=1, stage=stage, stderr=f'{type(error).__name__}: {error}')
+
+def record(result):
+    results.append(result)
+    print(result['test'], result['exit'], result.get('stdout',''), result.get('stderr',''), flush=True)
+    options.report.write_text(json.dumps(results, indent=2)+'\n', encoding='utf-8')
+
+if options.jobs == 1:
+    for suffix in selected:
+        result = run_fixture(suffix)
+        record(result)
+        if result['exit'] and not options.keep_going:
+            raise SystemExit(1)
+else:
+    with ThreadPoolExecutor(max_workers=options.jobs) as pool:
+        for result in pool.map(run_fixture, selected):
+            record(result)
 failed = sum(item['exit'] != 0 for item in results)
 print(f'{len(results)-failed}/{len(results)} regression fixtures passed; {failed} failed.')
 raise SystemExit(1 if failed else 0)

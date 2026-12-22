@@ -9,7 +9,8 @@ Update MSYS2 and install these packages from its **UCRT64** terminal.
 ```sh
 pacman -S --needed git make mingw-w64-ucrt-x86_64-toolchain \
   mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-pkgconf \
-  mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-nasm \
+  mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pillow \
+  mingw-w64-ucrt-x86_64-nasm \
   mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-svg \
   mingw-w64-ucrt-x86_64-qt6-websockets mingw-w64-ucrt-x86_64-sdl3 \
   mingw-w64-ucrt-x86_64-openxr-sdk mingw-w64-ucrt-x86_64-libusb \
@@ -39,3 +40,11 @@ length errors. Set `RMGXR_JOBS=4` to limit build parallelism.
 The Windows ZIP adds the Qt runtime, portable configuration marker and license
 notices. The dependency source archive contains the corresponding dependency
 sources and package build recipes.
+
+## XR checks before distribution
+
+Run `python -B Tests/XR/suite.py --ci` to check a Windows source checkout.
+The [XR regression suite](../Tests/XR/README.md) also runs automatically from
+`Tools/Release/finish_preview.py` before the Windows and dependency ZIPs are
+created. That full run requires a fresh portable stage, Qt and a working
+OpenGL driver. Keep the stage separate from playable installations.

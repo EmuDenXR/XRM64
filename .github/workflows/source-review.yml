@@ -2,6 +2,7 @@ name: Source review
 on:
   push:
     branches: [main, 'codex/**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -22,15 +23,13 @@ jobs:
             git
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pillow
             mingw-w64-ucrt-x86_64-openxr-sdk
-      - name: CPU policy fixtures
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+      - name: XR regression suite (CPU, cameras, Qt and release guards)
         shell: msys2 {0}
-        run: python Tests/XR/run.py --keep-going
-      - name: Capture family and publication guard tests
-        shell: msys2 {0}
-        run: |
-          python Tests/XR/test_family_report.py
-          python Tests/XR/test_publication_audit.py
+        run: python -B Tests/XR/suite.py --ci --jobs 3
       - name: Source and reachable history audit
         shell: msys2 {0}
         run: python Tools/Release/audit_publication.py --history --output Tests/XR/results/publication.json
