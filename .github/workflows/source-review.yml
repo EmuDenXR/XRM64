@@ -33,3 +33,25 @@ jobs:
       - name: Source and reachable history audit
         shell: msys2 {0}
         run: python Tools/Release/audit_publication.py --history --output Tests/XR/results/publication.json
+  windows-opengl:
+    name: XR OpenGL (Mesa llvmpipe)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-openxr-sdk
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-mesa
+      - name: Run every XR graphics fixture with software OpenGL
+        shell: msys2 {0}
+        run: python -B Tests/XR/run.py --mesa-ci "$(cygpath -m "$MINGW_PREFIX/bin/opengl32.dll")" --keep-going --jobs 3

@@ -11,8 +11,10 @@ uniform vec3 uRMGXRSourceDepthCompare;
 highp float rmgxrQuantizeSourceDepth(highp float v,highp float maximum){
  // Split the multiply: v*16777215+0.5 can round upward by one D24 unit
  // before floor at high depths, which incorrectly rejects near-equal pixels.
- highp float scaled=v*(maximum+1.0),whole=floor(scaled);
- return whole+floor((scaled-whole)-v+0.5);
+ // Keep the fraction explicit. Reassociating scaled-floor(scaled)-v
+ // can lose a one-unit difference between adjacent depths on llvmpipe.
+ highp float scaled=v*(maximum+1.0);
+ return floor(scaled)+floor(fract(scaled)-v+0.5);
 }
 )GLSL";
 inline constexpr const char* Test=R"GLSL(

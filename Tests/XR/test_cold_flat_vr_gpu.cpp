@@ -24,6 +24,18 @@ int main(int argc,char**argv){
  QOpenGLContext context;context.setFormat(format);assert(context.create());
  QOffscreenSurface surface;surface.setFormat(context.format());surface.create();assert(context.makeCurrent(&surface));
  auto*g=context.extraFunctions();g->initializeOpenGLFunctions();
+ const auto renderer=reinterpret_cast<const char*>(g->glGetString(GL_RENDERER));
+ const auto version=reinterpret_cast<const char*>(g->glGetString(GL_VERSION));
+ if(!renderer||!version)return 1;
+ std::cout<<"GL_RENDERER="<<renderer<<" GL_VERSION="<<version<<std::endl;
+ if(qEnvironmentVariableIsSet("XRM64_REQUIRE_LLVMPIPE")){
+  const auto actual=context.format();
+  if(!QByteArray(renderer).toLower().contains("llvmpipe")||context.isOpenGLES()||
+     actual.version()<format.version()||actual.profile()!=QSurfaceFormat::CompatibilityProfile){
+   std::cerr<<"Expected Mesa llvmpipe with desktop OpenGL 4.5 compatibility or higher\n";
+   return 1;
+  }
+ }
  QOpenGLShaderProgram program;assert(program.addShaderFromSourceCode(QOpenGLShader::Vertex,wrapped.c_str()));
  assert(program.addShaderFromSourceCode(QOpenGLShader::Fragment,"#version 330 core\nout vec4 color;void main(){color=vec4(1,0,0,1);}"));
  assert(program.link()&&program.bind());assert(program.uniformLocation("uRMGXRDirectProjectionEnabled")>=0);

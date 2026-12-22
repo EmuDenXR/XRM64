@@ -44,6 +44,9 @@ sources and package build recipes.
 ## XR checks before distribution
 
 Run `python -B Tests/XR/suite.py --ci` to check a Windows source checkout.
+GitHub Actions runs a second job for the OpenGL tests using Mesa llvmpipe.
+See [Continuous integration](../Tests/XR/README.md#continuous-integration)
+to reproduce those software-rendered checks.
 The [XR regression suite](../Tests/XR/README.md) also runs automatically from
 `Tools/Release/finish_preview.py` before the Windows and dependency ZIPs are
 created. That full run requires a fresh portable stage, Qt and a working

@@ -29,14 +29,29 @@ files, custom profiles, settings, saves, save states and texture preservation.
 
 ## Continuous integration
 
+Source review runs two parallel Windows jobs on pull requests, pushes to
+`main` and `codex/**`, version tags and manual runs.
+
+The first job checks CPU policies, synthetic camera transitions, capture
+analysis, offscreen Qt, the packaging guard and the publication audit.
+
 ```sh
 python -B Tests/XR/suite.py --ci --jobs 3
 ```
 
-Source review runs this command for pull requests, main, codex branches,
-version tags and manual workflow runs. The CI profile exercises CPU policies,
-synthetic camera transitions, capture analysis, offscreen Qt and the packaging
-guard. GPU and package checks run when finalizing the Windows release.
+The second job installs `mingw-w64-ucrt-x86_64-mesa` in its UCRT64 environment
+and runs every `*_gpu` fixture, including the extended rotation angles.
+
+```sh
+python -B Tests/XR/run.py --mesa-ci "$(cygpath -m "$MINGW_PREFIX/bin/opengl32.dll")" --keep-going --jobs 3
+```
+
+The first graphics case verifies llvmpipe and a desktop OpenGL 4.5 or newer
+compatibility context. The runner records the renderer and version in the
+job log and fails on missing, duplicate or failed cases. Mesa runs the
+shaders and pixel checks on the CPU. Physical GPU drivers, performance and
+headset behavior still need local testing. The full release check remains
+mandatory when finalizing the Windows package.
 Publishing an archive outside the packaging tools bypasses the local gate.
 
 ## Find a failure

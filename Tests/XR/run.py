@@ -12,6 +12,8 @@ out = h/'results'
 out.mkdir(exist_ok=True)
 args = argparse.ArgumentParser()
 args.add_argument('--gpu', action='store_true')
+args.add_argument('--mesa-ci', type=Path, metavar='OPENGL_DLL',
+                  help='Run the entire OpenGL inventory using a Windows Mesa llvmpipe DLL.')
 args.add_argument('--rotation-regression', action='store_true',
                   help='Require --gpu and check additional angles for backdrop coverage in both eyes.')
 args.add_argument('--only', help='Comma-separated registered fixture names; no silent omissions.')
@@ -23,6 +25,12 @@ if not __debug__:
     args.error('Python assertions must be enabled')
 if options.jobs < 1 or (options.jobs > 1 and not options.keep_going):
     args.error('Use positive --jobs and --keep-going for parallel tests')
+if options.mesa_ci:
+    if options.only is not None:
+        args.error('--mesa-ci requires the full graphics inventory, without --only')
+    if not options.mesa_ci.is_file():
+        args.error(f'Missing Mesa OpenGL library: {options.mesa_ci}')
+    options.gpu = options.rotation_regression = True
 options.report.parent.mkdir(parents=True, exist_ok=True)
 options.report.write_text('[]\n', encoding='utf-8')
 if options.rotation_regression and not options.gpu:
@@ -72,6 +80,19 @@ if options.gpu:
              for x in shlex.split(q.stdout)]
 results = []
 selected = cpu + (gpu if options.gpu else [])
+if options.mesa_ci:
+    from suite import inventory, verify_core
+    expected = {name for name in inventory() if name.endswith('_gpu')}
+    if len(gpu) != len(expected) or {'test_' + name for name in gpu} != expected:
+        args.error('Registered graphics tests do not match the XR inventory')
+    selected = gpu.copy()
+    dll = options.mesa_ci.resolve()
+    # Qt must load Mesa instead of the system OpenGL library. Only test
+    # processes receive these overrides, never the compiler or the emulator.
+    mesa_env = dict(PATH=str(dll.parent) + os.pathsep + env['PATH'],
+                    QT_QPA_PLATFORM='windows', QT_OPENGL='software', QT_OPENGL_DLL=dll.as_posix(),
+                    LIBGL_ALWAYS_SOFTWARE='1', GALLIUM_DRIVER='llvmpipe', LP_NUM_THREADS='3',
+                    XRM64_REQUIRE_LLVMPIPE='1')
 if options.only:
     requested = options.only.split(',')
     unknown = set(requested) - set(selected)
@@ -169,6 +190,8 @@ def run_fixture(suffix):
         stage = 'run'
         extra = ['--rotation-regression'] if options.rotation_regression and suffix=='raster_menu_gpu' else []
         if suffix in gpu:
+            if options.mesa_ci:
+                local.update(mesa_env)
             with gpu_lock:
                 ran = subprocess.run([str(exe), *extra], **params, timeout=60)
         else:
@@ -184,6 +207,14 @@ def record(result):
     print(result['test'], result['exit'], result.get('stdout',''), result.get('stderr',''), flush=True)
     options.report.write_text(json.dumps(results, indent=2)+'\n', encoding='utf-8')
 
+if options.mesa_ci:
+    # Check the strictest context before compiling the rest. Count it once.
+    selected.remove('cold_flat_vr_gpu')
+    probe = run_fixture('cold_flat_vr_gpu')
+    record(probe)
+    if probe['exit'] or 'gl_renderer=llvmpipe' not in probe.get('stdout', '').lower():
+        raise SystemExit('Failed to verify Mesa llvmpipe with OpenGL 4.5 compatibility')
+
 if options.jobs == 1:
     for suffix in selected:
         result = run_fixture(suffix)
@@ -196,4 +227,6 @@ else:
             record(result)
 failed = sum(item['exit'] != 0 for item in results)
 print(f'{len(results)-failed}/{len(results)} regression fixtures passed; {failed} failed.')
+if options.mesa_ci:
+    verify_core(expected, results)
 raise SystemExit(1 if failed else 0)
