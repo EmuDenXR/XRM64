@@ -1,7 +1,16 @@
 #pragma once
 #include <GL/glcorearb.h>
 #include <array>
+#include <cstring>
 namespace rmgxr::source_depth_mask {
+struct D24Sampling {
+ bool depth=false,depthStencil=false;
+ bool UsesReciprocal(GLint format) const {
+  return (format==GL_DEPTH_COMPONENT24 && depth)||(format==GL_DEPTH24_STENCIL8 && depthStencil);
+ }
+};
+inline GLuint D24Code(float v){return static_cast<GLuint>(double(v)*16777215.0+0.5);}
+inline float ReciprocalD24(float v){return float(D24Code(v))*(1.f/16777215.f);}
 inline constexpr const char* Declarations=R"GLSL(
 in highp vec2 rmgxrSourceRaster;
 uniform int uRMGXRSourceDepthMask;
@@ -35,7 +44,7 @@ inline constexpr const char* Test=R"GLSL(
 template<class Api>class Scope {
  Api*g;std::array<GLint,4>loc;bool active=false;GLint previousActive=0,previousTexture=0;
 public:
- Scope(Api*a,const std::array<GLint,4>&locations,GLuint texture,float width,float height,float primitive,GLenum function):g(a),loc(locations){
+ Scope(Api*a,const std::array<GLint,4>&locations,GLuint texture,float width,float height,float primitive,GLenum function,D24Sampling sampling):g(a),loc(locations){
   if(!texture||width<=0||height<=0||(function!=GL_LESS&&function!=GL_LEQUAL))return;
   for(auto l:loc)if(l<0)return;
   g->GetIntegerv(GL_ACTIVE_TEXTURE,&previousActive);g->ActiveTexture(GL_TEXTURE15);
@@ -43,7 +52,14 @@ public:
   g->GetIntegerv(GL_TEXTURE_BINDING_2D,&previousTexture);g->BindTexture(GL_TEXTURE_2D,texture);
   GLint compare=0,format=0,bits=0;g->GetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_MODE,&compare);g->GetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_INTERNAL_FORMAT,&format);g->GetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_DEPTH_SIZE,&bits);
   if(compare!=GL_NONE||bits==0){g->BindTexture(GL_TEXTURE_2D,previousTexture);g->ActiveTexture(previousActive);return;}
-  const float quant=format==GL_DEPTH_COMPONENT32F||format==GL_DEPTH32F_STENCIL8?0:bits==24?16777215.f:bits==16?65535.f:0;
+  float quant=format==GL_DEPTH_COMPONENT32F||format==GL_DEPTH32F_STENCIL8?0:bits==24?16777215.f:bits==16?65535.f:0;
+  // Some samplers multiply the stored integer by a rounded reciprocal. Mapping
+  // back to D24 then shifts ties by a code. Encode the primitive in the same
+  // monotonic sample domain instead, once per draw. No bias or wider comparison.
+  if(bits==24 && sampling.UsesReciprocal(format) && primitive>=0.f && primitive<=32767.f/32768.f){
+   primitive=ReciprocalD24(primitive);
+   quant=0;
+  }
   g->Uniform1i(loc[1],15);g->Uniform2f(loc[2],width,height);g->Uniform3f(loc[3],primitive,function==GL_LEQUAL?1.f:0.f,quant);g->Uniform1i(loc[0],1);g->ActiveTexture(previousActive);active=true;
  }
  ~Scope(){if(!active)return;g->Uniform1i(loc[0],0);g->ActiveTexture(GL_TEXTURE15);g->BindTexture(GL_TEXTURE_2D,previousTexture);g->ActiveTexture(previousActive);}

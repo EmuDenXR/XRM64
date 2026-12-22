@@ -661,6 +661,7 @@ inline void TraceSkyCameraDecision(bool geometry){
 #include "NativeScreenDepthGeometry.inl"
 #include "NativePrimitiveSurface.inl"
 #include "NativePrimitiveRaster.inl"
+inline ::rmgxr::source_depth_mask::D24Sampling gD24Sampling{};
 #include "NativeSourceDepthMask.inl"
 #include "NativeScreenAttachments.inl"
 
@@ -1494,7 +1495,7 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
         if(nativeCamera&&gPrimitiveRasterDraw&&primitiveRect&&glIsEnabled(GL_DEPTH_TEST)){sourceDepth=RasterSourceDepth(sourceScaleX,sourceScaleY);glGetIntegerv(GL_DEPTH_FUNC,&sourceFunction);}
         std::array<GLint,4> sourceLocations{-1,-1,-1,-1};
         if(sourceDepth)sourceLocations={UniformLocation(program,uniform_locations::Slot::SourceDepthMask),UniformLocation(program,uniform_locations::Slot::SourceDepthImage),UniformLocation(program,uniform_locations::Slot::SourceDepthScale),UniformLocation(program,uniform_locations::Slot::SourceDepthCompare)};
-        const ::rmgxr::source_depth_mask::Scope<SourceDepthMaskApi> sourceMask(&sourceMaskApi,sourceLocations,sourceDepth,sourceScaleX,sourceScaleY,gDP.primDepth.z,GLenum(sourceFunction));
+        const ::rmgxr::source_depth_mask::Scope<SourceDepthMaskApi> sourceMask(&sourceMaskApi,sourceLocations,sourceDepth,sourceScaleX,sourceScaleY,gDP.primDepth.z,GLenum(sourceFunction),gD24Sampling);
         if(nativeCamera&&gPrimitiveRasterDraw&&primitiveRect){static unsigned reports=0;if(reports++<6)LOG(LOG_MINIMAL,"1.13L SOURCE-SPRITE-OCCLUSION active=%u texture=%u function=%u scale=[%.6g %.6g] primitive=%.9g; original target depth sampled only into eyes",unsigned(sourceMask.Active()),sourceDepth,unsigned(sourceFunction),sourceScaleX,sourceScaleY,gDP.primDepth.z);}
         const screen_depth::SurfaceOverlay<SurfaceApi> surfaceOverlay(&surfaceApi,
             nativeCamera,gScreenDepthDraw,gDP.otherMode.depthSource==G_ZS_PRIM);

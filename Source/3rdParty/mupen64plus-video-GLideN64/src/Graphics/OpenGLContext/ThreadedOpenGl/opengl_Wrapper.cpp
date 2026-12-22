@@ -1668,6 +1668,7 @@ namespace opengl {
 		case GL_UNSIGNED_SHORT_1_5_5_5_REV:
 			bytesPerPixel = 2;
 			break;
+		case GL_UNSIGNED_INT_24_8:
 		case GL_UNSIGNED_INT_8_8_8_8:
 		case GL_UNSIGNED_INT_8_8_8_8_REV:
 		case GL_UNSIGNED_INT_10_10_10_2:

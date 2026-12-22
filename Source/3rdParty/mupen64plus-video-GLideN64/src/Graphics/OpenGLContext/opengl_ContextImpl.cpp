@@ -33,6 +33,12 @@
 
 using namespace opengl;
 
+#if defined(OS_WINDOWS)
+namespace rmgxr::source_depth_mask {
+#include "NativeD24Sampling.inl"
+}
+#endif
+
 #if defined(_WIN32)
 #define RMGXR_NATIVE_RASTER_EXPORT extern "C" __declspec(dllexport)
 #else
@@ -212,6 +218,12 @@ bool ContextImpl::init()
 {
 	m_clampMode = graphics::ClampMode::ClippingEnabled;
 	m_glInfo.init();
+#if defined(OS_WINDOWS)
+	// Calibrate once per context before installing the GL state cache.
+	rmgxr::native_stereo_probe::gD24Sampling = {};
+	if (!m_glInfo.isGLESX && (m_glInfo.majorVersion * 10 + m_glInfo.minorVersion >= 33))
+		rmgxr::native_stereo_probe::gD24Sampling = rmgxr::source_depth_mask::ProbeD24Sampling();
+#endif
 
 	if (m_glInfo.isGLES2) {
 		// Correct buffer target parameters, since GLES2 knows only GL_FRAMEBUFFER
