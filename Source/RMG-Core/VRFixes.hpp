@@ -18,7 +18,7 @@ struct Fix {
     bool banjo=false;
     const char*rom=nullptr;
 };
-inline constexpr std::array<Fix,6> Fixes{{
+inline constexpr std::array<Fix,7> Fixes{{
     {SettingsID::GUI_XR_FixWorldVisibility, "RMG_XR_SM64_CULL_PROFILE", "Expand world visibility",
      "Keeps supported Mario 64 objects visible outside the original game camera.", true, true},
     {SettingsID::GUI_XR_FixWorldVisibility, "RMG_XR_CONKER_WORLD_CULL_TEST", "Expand world visibility",
@@ -30,7 +30,9 @@ inline constexpr std::array<Fix,6> Fixes{{
     {SettingsID::GUI_XR_FixWorldVisibility, "RMG_XR_BANJO_WORLD_CULL", "Expand terrain visibility",
      "Keeps supported Banjo-Kazooie terrain and water visible outside the original game camera. Objects keep their original visibility rules.", true, false, true},
     {SettingsID::GUI_XR_FixGameCameraZoom,"RMG_XR_GAME_CAMERA_ZOOM","Preserve game camera zoom",
-     "Preserves Army Men sniper magnification in native VR. Normal camera size and HUD stay unchanged. Restart the game after changing this option.",true,false,false,"B8085C2EDB1C6D23E52ED8C06D92B4F8"}
+     "Preserves Army Men sniper magnification in native VR. Normal camera size and HUD stay unchanged. Restart the game after changing this option.",true,false,false,"B8085C2EDB1C6D23E52ED8C06D92B4F8"},
+    {SettingsID::GUI_XR_FixDK64Visibility,"RMG_XR_DK64_WORLD_VISIBILITY","Expand loaded map visibility (experimental)",
+     "Expands visibility of already-loaded DK64 map chunks during normal Adventure gameplay only. Actor and cutscene visibility, map residency and camera fix remain original. USA retail only; may add rendering load. Restart game after changing.",false,false,false,"9EC41ABF2519FC386CADD0731F6E868C"}
 }};
 inline bool Supported(const Fix& fix, std::string_view md5) {
     if(fix.rom)return md5==fix.rom;

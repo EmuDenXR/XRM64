@@ -1128,6 +1128,42 @@ static void rmgxr_conker_cull_tick(void)
     previous=result;
 }
 
+#include "RmgXrDK64Visibility.h"
+static void rmgxr_dk64_visibility_tick(void)
+{
+    static int previous=999,previousGate=-1;
+    static int mapActive=0;
+    const char*flag=getenv("RMG_XR_DK64_WORLD_VISIBILITY");
+    const int known=strcmp(ROM_SETTINGS.MD5,RMGXR_DK64_US_MD5)==0;
+    const int selected=known&&flag&&flag[0]=='1'&&rmgxr_visibility_requested(
+        getenv("RMG_XR_GAME_VISIBILITY_FIXES"),flag,getenv("RMG_XR_NATIVE_CAMERA"),getenv("RMG_XR_DIRECT_EYES"));
+    int gate, map, rollback;
+    if(!known){previous=999;previousGate=-1;mapActive=0;return;}
+    /* Never enable the actor patch. Restore exactly its original bytes if a
+     * previous candidate's savestate contains the old patched code. */
+    rollback=rmgxr_cull_apply(&rmgxr_dk64_actor_rollback,g_dev.rdram.dram,g_dev.rdram.dram_size,
+        ROM_SETTINGS.MD5,0,rmgxr_sm64_invalidate,&g_dev.r4300);
+    if(rollback==RMGXR_CULL_RESTORED)
+        DebugMessage(M64MSG_INFO,"RMG XR DK64 restored stale actor cull code (never enabled)");
+    gate=selected&&rmgxr_dk64_adventure_ready(g_dev.rdram.dram,g_dev.rdram.dram_size);
+    if(selected&&gate!=previousGate){
+        const char*path=getenv("RMG_XR_DK64_VISIBILITY_LOG");
+        if(path&&path[0]){FILE*log=fopen(path,"a");if(log){fprintf(log,"DK64 map-only gameplay gate=%d (0=original pre-game/cutscene,1=Adventure)\n",gate);fclose(log);}}
+    }
+    previousGate=gate;
+    /* When unselected/gated off, still restore any stale map-only words in
+     * an old save-state; the full exact function witness prevents writes
+     * to unrelated code or foreign edits. */
+    map=rmgxr_cull_apply(&rmgxr_dk64_loaded_map,g_dev.rdram.dram,g_dev.rdram.dram_size,
+        ROM_SETTINGS.MD5,gate,rmgxr_sm64_invalidate,&g_dev.r4300);
+    mapActive=(map==RMGXR_CULL_APPLIED||map==RMGXR_CULL_ACTIVE);
+    if(map==RMGXR_CULL_APPLIED||map==RMGXR_CULL_RESTORED||(selected&&map!=previous)){
+        DebugMessage(M64MSG_INFO,"RMG XR DK64 map-only loaded chunk visibility=%d Adventure gate=%d",map,gate);
+        const char*path=getenv("RMG_XR_DK64_VISIBILITY_LOG");
+        if(path&&path[0]){FILE*log=fopen(path,"a");if(log){fprintf(log,"DK64 map-only status=%d gate=%d active=%d actor-rollback=%d\n",map,gate,mapActive,rollback);fclose(log);}}
+    }
+    previous=map;
+}
 #include "RmgXrConkerSkySectors.h"
 void rmgxr_conker_sky_mapped(uint32_t start,uint32_t end,uint32_t physical)
 {
@@ -1183,6 +1219,7 @@ void new_vi(void)
     rmgxr_conker_sky_tick(); /* same CPU-thread/cache-safe point as visibility adapters */
     rmgxr_sm64_cull_tick(); // CPU thread, same scheduling point as cheat cache-safe writes.
     rmgxr_conker_cull_tick();
+    rmgxr_dk64_visibility_tick();
     rmgxr_core_timing_mark(RMGXR_CT_HOOKS);
     new_frame();
     rmgxr_core_timing_mark(RMGXR_CT_FRAME);

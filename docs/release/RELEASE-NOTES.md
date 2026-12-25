@@ -1,27 +1,26 @@
-# XRM64 0.2.1
+# XRM64 0.2.2
 
-## Tabletop cameras
+## Yoshi’s Story
 
-Open **VR Settings → World** and choose **Tabletop: Interactive Camera**. The camera holds the scene steady during movement and can pick a new view after a camera cut or when the action moves out of frame. Choose **All Still Camera** to keep the same position and angle throughout.
+Fruit, eggs and other items now keep their scene depth more reliably after camera transitions and zoom changes. The fix keeps gameplay objects separate from the HUD.
 
-Tabletop is experimental. Some games provide enough information to stabilize only the viewing direction. Rapid turns can reveal gaps in *Virtual Pool 64* and *BattleTanx*. You may also see gaps along the water in *Pilotwings 64*. Switch to **Normal Camera** if the framing gets in the way.
+## Depth rendering
 
-## Quest Touch controls
+XRM64 now checks how the OpenGL driver reads 24-bit depth when the graphics context opens. This keeps objects close to a surface from appearing on the wrong side of it on affected drivers.
 
-- Hold both stick clicks to enter scene editing. **All Linked** now moves and resizes the world, room-fixed HUD and backdrop together. Release both grips and tap the left trigger with **All** selected to switch to separate adjustments.
-- Squeeze the right trigger in the editor to open quick settings for mixed reality, display, camera, HUD and background. Use **X / Y** to switch tabs. Move up from the first row to save settings for the current game.
+## XR regression checks
 
-## Paper Mario (US) and rendering fixes
+Windows packages now go through automated checks for stereo depth, camera transitions, HUD placement, Quest controls and portable updates. The graphics suite includes 288 depth comparisons.
 
-- Interactive Camera waits for room transitions and cinematic camera moves to settle. The sky follows the scene more closely through doorways.
-- Save separate layouts for exploration and combat. The Quest menu offers **Save Field Settings** or **Save Battle Settings** based on the current scene.
-- Improved dialogue placement, menu stability and backdrop visibility. Reduced flicker when breaking blocks.
-- Opening **Edit game VR profile** now limits Shader Hunter to the selected game.
+## Donkey Kong 64
+
+- Stabilizes recurring in-game camera resets in Normal and Yaw-only VR modes for recognized retail cartridges; tested on the USA version. Set `XRM64_DK64_CAMERA_LOOP_FIX=0` to disable the correction when diagnosing a camera issue.
+- Adds an opt-in **Expand loaded map visibility (experimental)** game fix for the exact USA retail ROM. It expands already-loaded terrain during Adventure gameplay only; it does not force new map chunks to load, modify the ROM, or change cutscene and actor visibility. Some water, foliage and props can still cull. Restart the game after changing the option.
 
 ## Install or update
 
-**Updating from 0.2.0?** Enable automatic updates in **Settings → Interface**, then start XRM64 and let it finish updating before launching a game. The updater preserves your saves, settings and custom Shader Hunter profiles.
+**Updating from 0.2.1?** Once 0.2.2 is published, enable automatic updates in **Settings → Interface** and restart XRM64. Let the update finish before launching a game.
 
-**New installation?** Download **XRM64-0.2.1-Windows-x64.zip** from the assets below, extract the whole folder and run **XRM64.exe**. Games and texture packs are not included.
+**New installation?** Extract the entire **XRM64-0.2.2-Windows-x64.zip** archive into a writable folder and run **XRM64.exe**. Games and texture packs are not included.
 
 [Quick Start](../QUICK-START.md) · [Discord](https://discord.gg/z6cstvDZxF)

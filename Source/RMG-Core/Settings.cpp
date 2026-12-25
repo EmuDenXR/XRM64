@@ -174,6 +174,7 @@ static l_Setting get_setting(SettingsID settingId)
     case SettingsID::GUI_XR_PaperBattleLayout: setting={"","PaperBattleLayout",std::string{}}; break;
     case SettingsID::GUI_XR_UseGameProfile: setting={SETTING_SECTION_XR,"UseGameVRProfile",false}; break;
     case SettingsID::GUI_XR_FixWorldVisibility: setting={SETTING_SECTION_XR,"VRFixWorldVisibility",true}; break;
+    case SettingsID::GUI_XR_FixDK64Visibility: setting={SETTING_SECTION_XR,"VRFixDK64Visibility",false}; break;
     case SettingsID::GUI_XR_FixSkySectors: setting={SETTING_SECTION_XR,"VRFixSkySectors",false}; break;
     case SettingsID::GUI_XR_FixSkyHorizontal: setting={SETTING_SECTION_XR,"VRFixSkyHorizontal",false}; break;
     case SettingsID::GUI_XR_WorldScale: setting={SETTING_SECTION_XR,"WorldScale",1.0f}; break;

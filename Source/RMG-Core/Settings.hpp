@@ -515,6 +515,7 @@ enum class SettingsID
     GUI_XR_PaperBattleLayout,
     GUI_XR_BackgroundYaw, GUI_XR_BackgroundPitch, GUI_XR_BackgroundRoll,
     GUI_XR_PaperBattleOptions, GUI_XR_HideSky,
+    GUI_XR_FixDK64Visibility,
     Invalid
 };
 

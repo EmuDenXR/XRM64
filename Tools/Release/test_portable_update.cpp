@@ -55,6 +55,12 @@ int main(int argc, char** argv)
     assert(NewestRelease({ReleaseFixture("0.2.0"), ReleaseFixture("0.2.1")}, "0.2.0")->version == "0.2.1");
     assert(!NewestRelease({ReleaseFixture("0.2.1", true)}, "0.2.0"));
     assert(!NewestRelease({ReleaseFixture("0.2.1")}, "0.2.1"));
+    const QJsonArray patchReleases{ReleaseFixture("0.2.1"), ReleaseFixture("0.2.2")};
+    const auto patch = NewestRelease(patchReleases, "0.2.1");
+    assert(patch && patch->version == "0.2.2");
+    assert(!NewestRelease(patchReleases, "0.2.2"));
+    assert(!NewestRelease({ReleaseFixture("0.2.2", true)}, "0.2.1"));
+    assert(!NewestRelease({ReleaseFixture("0.2.2", false, "bad")}, "0.2.1"));
 
     QTemporaryDir directory;
     assert(directory.isValid());

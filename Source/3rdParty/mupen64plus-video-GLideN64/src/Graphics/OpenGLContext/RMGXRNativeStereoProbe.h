@@ -14,6 +14,8 @@
 #include "RMGXRPresentedBitmap.h"
 #include "RMGXRMixedReality.h"
 #include "RMGXRSceneCameraLock.h"
+#include "RMGXRDK64CameraLoop.h"
+#include <cstdlib>
 #include "RMGXRDisplayListCamera.h"
 #include "RMGXRPaperDialogue.h"
 #include "RMGXRPaperRoomSky.h"
@@ -160,6 +162,7 @@ inline void PublishFrame(bool force=false,const FrameBuffer* presented=nullptr);
 inline bool gExternalTargets = false;
 inline bool gMrMetadataPending=true;
 inline ::rmgxr::camera_lock::Tracker gSceneCameraLock;
+inline ::rmgxr::dk64_camera_loop::Detector gDK64Loop;
 inline unsigned gMixedRealityMode=0,gMixedRealityHideBackdrop=mixed_reality::HideMrBackdrop;
 inline void ApplyBackdropPolicy(const RMGXRDirectEyeFrame& frame){
     const unsigned mode=mixed_reality::ClampMode(frame.mixedRealityMode);
@@ -313,6 +316,8 @@ inline void ReportRoomLock(const camera::Matrix& view){
 }
 inline void ApplySceneCameraPolicy(unsigned mode){
     const auto rom=SharedRomKey();
+    static const bool dk64Fix=[](){const auto* value=std::getenv("XRM64_DK64_CAMERA_LOOP_FIX");return !value||value[0]!='0';}();
+    gDK64Loop.Policy(rom,mode,dk64Fix);
     if(paper_tabletop::camera.Select(mode,rom)){
         gSceneCameraLock.Reset();gPaperSky={};
         LOG(LOG_MINIMAL,"Paper Mario Tabletop black panel auto-hide %s (pipeline %016llx)",
@@ -395,7 +400,7 @@ inline void DestroyTargets()
             glDeleteFramebuffers(2, gEyeFramebuffers[bank].data());
     }
 
-    gSceneCameraLock.Reset();paper_tabletop::camera={};gExternalTargets = false;gMrMetadataPending=true;gMixedRealityMode=0;gMixedRealityHideBackdrop=mixed_reality::HideMrBackdrop;
+    gSceneCameraLock.Reset();gDK64Loop.Reset();paper_tabletop::camera={};gExternalTargets = false;gMrMetadataPending=true;gMixedRealityMode=0;gMixedRealityHideBackdrop=mixed_reality::HideMrBackdrop;
     gMixedRealityKeyRgb=mixed_reality::DefaultKeyRgb;
     gNativeCamera = false; gNativeClipFromGameView = {};
     ::rmgxr::backdrop_screen::current={};
@@ -820,10 +825,16 @@ inline bool PrepareNativeCamera(GLint program,bool geometry,std::array<camera::M
             gSceneCameraLock.Observe(&gSP.matrix.modelView[0][0][0]);
         }
     }
+    const float* dkProjection=&gSP.matrix.projection[0][0];
+    if(gDK64Loop.Enabled()&&!gEnvironmentDraw&&!rasterGeometry&&!billboard&&!fitCamera&&!manual_draw::current.active&&!RSP.LLE&&!gSP.matrix.rmgxrForcedCombined&&gDP.colorImage.width==VI.width&&gDP.colorImage.address!=gDP.depthImageAddress&&gDP.otherMode.depthCompare&&gDP.otherMode.depthUpdate){
+        const bool before=gDK64Loop.Locked();gDK64Loop.Observe(dkProjection,gSceneCameraLock.Correction());
+        if(before!=gDK64Loop.Locked())LOG(LOG_MINIMAL,"DK64 exact recurring camera: %s",gDK64Loop.Locked()?"stabilized":"released");
+    }
+    const auto dkCorrection=gDK64Loop.CorrectionFor(dkProjection,gSceneCameraLock.Correction());
     for(unsigned eye=0;eye<2;++eye){
         if(gEnvironmentDraw&&!rasterGeometry&&!billboard&&!(gManualGameUnits>0&&manual_draw::current.active&&manual_draw::current.rule.mode==RMGXR_HUNTER_RENDER_MANUAL_WORLD)){if(!::rmgxr::environment_mesh::RotationOnly(inverse,camera_zoom::View(gNativeClipFromGameView[eye],cameraZoom),transforms[eye]))return false;}
         else {
-            camera::Matrix view=camera_zoom::View(camera::Multiply(gNativeClipFromGameView[eye],gSceneCameraLock.Correction()),cameraZoom);
+            camera::Matrix view=camera_zoom::View(camera::Multiply(gNativeClipFromGameView[eye],dkCorrection),cameraZoom);
             if(fitCamera){
                 view=::rmgxr::telephoto::ShiftView(view,telephotoFit);
                 static unsigned notes=0;if(eye==0&&notes++<8)LOG(LOG_MINIMAL,"0.93J TELEPHOTO-VIEWPORT scale=[%.3f %.3f] centre=[%.3f %.3f] shift=[%.3f %.3f %.3f]",gSP.viewport.vscale[0],gSP.viewport.vscale[1],gSP.viewport.vtrans[0],gSP.viewport.vtrans[1],telephotoFit.shiftX,telephotoFit.shiftY,telephotoFit.shift);
@@ -1667,6 +1678,7 @@ inline void PublishFrame(bool force,const FrameBuffer* presented)
     if(gMixedRealityMode!=2&&!mixed_reality::Hide(gMixedRealityMode,gMixedRealityHideBackdrop)&&!gPureRasterMenu)CompleteDeferredMixedSky(); // Far-depth-only sky completion, never over menus.
     FinishModelCard();
     CaptureFrameImageBoundary(); // Explicit bounded pixel evidence, off in normal playback.
+    gDK64Loop.EndFrame(sourceDraws);
     const bool wasLocked=gSceneCameraLock.Locked();
     gSceneCameraLock.EndFrame([](const camera::Matrix& view){
         if(!paper_tabletop::camera.hybrid)return true;
