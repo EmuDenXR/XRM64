@@ -66,6 +66,9 @@ cpu.append('game_camera_zoom')
 cpu.append('frame_exchange')
 cpu.append('dk64_isles')
 cpu.append('dk64_distance')
+cpu.append('dk64_camera_loop')
+cpu.append('dk64_photo_depth')
+cpu.extend(['bk_prop_margin','bk_display_load','tooie_task','banjo_budget'])
 cpu.extend(['dk64_motion','dk64_counter','dk64_patrol','dk64_encounter','dk64_caves','dk64_bats','dk64_vine_ranges'])
 cpu.extend([
     'clipped_menu', 'color_canvas_menu', 'early_depth_ui', 'exact_aux_readback',

@@ -23,8 +23,10 @@ fixture = r'''
 #include <iostream>
 #include <vector>
 #include "TinyCopyProbe.h"
+#include "RMGXRDK64PhotoDepth.h"
+std::uint8_t header[64]{}, *HEADER = header;
 using u32=uint32_t;
-std::uint8_t ram[256]{},*RDRAM=ram;u32 RDRAMSize=255;
+std::uint8_t ram[0x800000]{},*RDRAM=ram;u32 RDRAMSize=sizeof(ram)-1;
 namespace Config { enum {ctDisable=0,ctSync=1,cdDisable=0}; }
 struct { struct {int copyAuxToRDRAM=0,copyToRDRAM=1,copyDepthToRDRAM=1;} frameBufferEmulation; struct{unsigned hacks=0;}generalEmulation; } config;
 constexpr unsigned hack_subscreen=64;
@@ -69,6 +71,20 @@ int main(){
  check(events==std::vector<int>({0,1,4,5,8}));
  check(flushes==3&&interrupts==3&&auxCopies==1&&colorCopies==1&&depthCopies==1);
  check((dpc&(0x020|0x040|0x008))==0);
+ // A zero preset stays zero through viewfinder entry, capture and exit.
+ auto put=[](std::uint8_t* p,u32 value){std::memcpy(p,&value,4);};
+ put(header+0x10,0xec58eabf);put(header+0x14,0xad7c7169);
+ put(ram+0x755318,6u<<24);put(ram+0x7fbb4c,0x80476b00);
+ put(ram+0x476b58,5);
+ config.frameBufferEmulation.copyDepthToRDRAM=0;
+ FBInfo::fbInfo.supported=false;
+ for(unsigned action : {79u,5u,101u,5u,3u,12u}){
+    put(ram+0x476c54,action<<24);
+    const auto before=depthCopies;
+    reset();gDPFullSync();
+    check(depthCopies==before+(action==5 || action==101));
+    check(config.frameBufferEmulation.copyDepthToRDRAM==0);
+ }
  std::cout<<"failures="<<failures<<"\n";
  return failures?1:0;
 }
@@ -87,6 +103,7 @@ for label, implementation, expected in [('fixed', body, 0), ('previous', previou
     exe = out / f'fullsync_order_{label}.exe'
     cpp.write_text(fixture.replace('@BODY@', implementation), encoding='utf-8')
     compile_test('-std=c++17', '-I'+str(root / 'Source/3rdParty/RMGXRDiagnostics'),
+                 '-I'+str(source.parent),
                  cpp, '-o', exe)
     result = subprocess.run([exe], capture_output=True, text=True, timeout=20, cwd=out)
     print(label, result.stdout.strip(), flush=True)

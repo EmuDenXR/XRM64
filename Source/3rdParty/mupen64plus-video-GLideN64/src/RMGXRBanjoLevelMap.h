@@ -9,6 +9,10 @@ struct LevelPlan:banjo_map::Plan {
  std::vector<unsigned>program,sourceEvents,originalPC,eventPositions;
  std::array<unsigned,1025>groupBegin{},groupEnd{};
  std::array<std::bitset<41>,42>selectorEvidence{};unsigned selectorNodes=0;
+ // A box used to choose an interior also selects a different exterior.
+ // Never expand such alternatives, transparent passes, or wrap-state programs.
+ std::bitset<256> interiorBoxes;
+ bool extendExterior=false;
  bool Leaf(unsigned a)const{return a>=base&&a<base+profile->gfxCount*8&&!(a&7);}
  const Profile*profile=nullptr;unsigned kind=0,mapID=0,asset=0,failure=0,sorts=0;bool pending=false;double scale=1;std::array<double,3>camera{};
  std::array<Group,1025>groups{};std::bitset<8192>visited;std::bitset<16384>witness,leaves;
@@ -36,7 +40,17 @@ struct LevelPlan:banjo_map::Plan {
      if(flags&1)selected=dot>=0?1:0;else if(dot<0)std::swap(offs[0],offs[1]);++sorts;
     }else if(op==15){
      n=1;offs[0]=h(p+8);unsigned count=byte(p+10),flags=byte(p+11);if(!count||(flags&~3))return false;bool found=false;
-     for(unsigned i=0;i<count;++i){bool in=false;if(!CameraInside(byte(p+12+i),in))return false;found|=in;}emit=(!found&&(flags&1))||(found&&(flags&2));
+     bool exterior=extendExterior && flags==1;
+     for(unsigned i=0;i<count;++i){
+      const unsigned id=byte(p+12+i);
+      if(id>=profile->camCount)return false;
+      if(collect&&(flags&2))interiorBoxes.set(id);
+      if(interiorBoxes[id])exterior=false;
+     }
+     if(!collect&&!exterior){
+      for(unsigned i=0;i<count;++i){bool in=false;if(!CameraInside(byte(p+12+i),in))return false;found|=in;}
+     }
+     emit=collect||exterior||(!found&&(flags&1))||(found&&(flags&2));
     }else if(op==8){
      n=1;offs[0]=int(w(p+28));double distance=0;
      for(unsigned i=0;i<3;++i){double v=(double(f(p+16+4*i))-camera[i])*scale;if(!std::isfinite(v))return false;distance+=v*v;}distance=std::sqrt(distance);
@@ -101,6 +115,7 @@ struct LevelPlan:banjo_map::Plan {
   // Stateful branches require fully known activation. Current certified wrap
   // assets have no selectors; do not guess unknown state-changing branches.
   if(profile->wrapNodes&&selectorNodes)return false;
+  extendExterior=!kind && !profile->wrapNodes && !selectorNodes && banjo_map::ExtendedExterior();
   visited.reset();leaves.reset();visitedCount=0;selectorNodes=0;
   if(!WalkLevel(geo,0,program)||leaves.count()!=profile->leaves)return false;
   for(unsigned i=0;i<program.size();++i)if(Leaf(program[i])){expanded.push_back(program[i]);eventPositions.push_back(i);}

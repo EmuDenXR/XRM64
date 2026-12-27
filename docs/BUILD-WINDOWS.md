@@ -41,6 +41,16 @@ The Windows ZIP adds the Qt runtime, portable configuration marker and license
 notices. The dependency source archive contains the corresponding dependency
 sources and package build recipes.
 
+## Frame pacing and triangle batching
+
+Direct stereo sessions recover up to 50 ms after a short rendering stall
+at normal speed. Long stalls still reset the schedule. No frames are skipped.
+Set `RMG_XR_FRAME_PACING=0` before launching to compare the original limiter.
+The Conker microcode also batches compatible smooth, depth-writing TRI4
+commands by default. Set `RMG_XR_CONKER_TRI4=0` to compare draw counts with
+the same save state. Other microcodes keep their own command decoding.
+All games share a single native visibility decision per triangle.
+
 ## XR checks before distribution
 
 Run `python -B Tests/XR/suite.py --ci` to check a Windows source checkout.

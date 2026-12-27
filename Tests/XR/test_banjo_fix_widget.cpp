@@ -10,11 +10,35 @@ int main(int argc,char**argv){
  QApplication app(argc,argv);
  const std::string md5="B29599651A13F681C9923D69354BF4A3";
  UserInterface::Widget::VRFixesWidget banjo(md5,"Banjo-Kazooie");
- auto boxes=banjo.findChildren<QCheckBox*>();assert(boxes.size()==1);
- auto*box=banjo.findChild<QCheckBox*>("RMG_XR_BANJO_WORLD_CULL");assert(box&&box->isChecked());
- assert(box->text()=="Reduce terrain and water culling");box->setChecked(false);banjo.Save();
- assert(settings.size()==1&&!settings.begin()->second&&settings.begin()->first.second==RMGVRSettings::ProfileSection(md5));
- banjo.Reload();assert(!box->isChecked());banjo.Reload(true);assert(box->isChecked());
+ auto checkBanjo=[&](UserInterface::Widget::VRFixesWidget& w,const std::string& rom,const char* name,bool bk) {
+   auto* c=w.findChild<QComboBox*>(name);
+   assert(c&&c->count()==3&&w.findChildren<QComboBox*>().size()==1&&w.findChildren<QCheckBox*>().isEmpty());
+   assert(c->accessibleName()=="Disable culling");
+   assert(c->itemText(0)=="Enabled"&&c->itemText(1)=="Adaptive"&&c->itemText(2)=="Disabled");
+   auto section=RMGVRSettings::ProfileSection(rom);
+   const auto key=std::make_pair(SettingsID::GUI_XR_FixBanjoVisibility,section);
+   const auto fixed=std::make_pair(SettingsID::GUI_XR_FixBanjoNoBudget,section);
+   assert(c->currentIndex()==2);
+   settings[key]=true;w.Reload();
+   assert(c->currentIndex()==1&&!settings.count(fixed));
+   for(int index:{0,1,2,1}){
+      c->setCurrentIndex(index);
+      assert(!c->toolTip().isEmpty()&&c->accessibleDescription()==c->toolTip());
+      w.SaveForGame(rom);w.Reload();assert(c->currentIndex()==index);
+      assert(settings.at(key)==(index!=2)&&settings.at(fixed)==(index==0));
+      RMGVRFixes::Session s(rom,false,[&](SettingsID k){return CoreSettingsGetBoolValue(k,section);});
+      assert(std::string(std::getenv("RMG_XR_BANJO_CULL_MODE"))==(index==0?"enabled":index==1?"adaptive":"disabled"));
+      assert(std::string(std::getenv(name))==(index==2?"0":"1"));
+      assert(std::string(std::getenv("RMG_XR_BANJO_WORLD_CULL"))==(bk&&index!=2?"1":"0"));
+   }
+   w.Reload(true);assert(c->currentIndex()==2); w.Reload();assert(c->currentIndex()==1);
+ };
+ checkBanjo(banjo,md5,"RMG_XR_KAZOOIE_CULL",true);
+ const std::string tooieHash="40E98FAA24AC3EBE1D25CB5E5DDF49E4";
+ UserInterface::Widget::VRFixesWidget tooie(tooieHash,"Tooie");
+ checkBanjo(tooie,tooieHash,"RMG_XR_TOOIE_CULL",false);
+ tooie.findChild<QComboBox*>()->setCurrentIndex(0);tooie.Save();
+ banjo.Reload();assert(banjo.findChild<QComboBox*>()->currentIndex()==1);
  UserInterface::Widget::VRFixesWidget conker("00E2920665F2329B95797A7EAABC2390","Conker");assert(conker.findChildren<QCheckBox*>().size()==3);
  UserInterface::Widget::VRFixesWidget unsupported("not-supported","Other revision");assert(unsupported.findChildren<QCheckBox*>().isEmpty());
  for(auto* c:conker.findChildren<QCheckBox*>())assert(c->text().contains("culling"));
@@ -34,7 +58,7 @@ int main(int argc,char**argv){
  assert(d->accessibleName()=="Disable culling");
  assert(d->itemText(0)=="Enabled"&&d->itemText(1)=="Adaptive (recommended)"&&d->itemText(2)=="Disabled");
  assert(d->currentData().toInt()==0&&d->currentIndex()==2&&!description->text().isEmpty());
- assert(banjo.findChildren<QComboBox*>().isEmpty()&&conker.findChildren<QComboBox*>().isEmpty()&&unsupported.findChildren<QComboBox*>().isEmpty());
+ assert(conker.findChildren<QComboBox*>().isEmpty()&&unsupported.findChildren<QComboBox*>().isEmpty());
  const auto on=std::make_pair(SettingsID::GUI_XR_FixDK64Visibility,profile);
  const auto extra=std::make_pair(SettingsID::GUI_XR_FixDK64NoBudget,profile);
  auto launch=[&]{
@@ -70,5 +94,5 @@ int main(int argc,char**argv){
  assert(automatic);paper.Save();
  UserInterface::Widget::VRFixesWidget army("B8085C2EDB1C6D23E52ED8C06D92B4F8","Army Men");
  assert(army.findChildren<QCheckBox*>().size()==1 && !army.findChild<QCheckBox*>()->text().contains("culling"));
- assert(settings.size()==1);std::cout<<"Actual VR fixes widget PASS: one Banjo toggle, per-ROM storage/default reset, existing Conker controls and unsupported revisions preserved; no file writes\n";
+ assert(settings==original && settings.size()==5);std::cout<<"Actual VR fixes widget PASS: independent Kazooie and Tooie toggles, per-ROM storage/default reset, existing Conker controls and unsupported revisions preserved; no file writes\n";
 }

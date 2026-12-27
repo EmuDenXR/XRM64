@@ -7,6 +7,30 @@ using Matrix=std::array<float,16>;
 inline Matrix Multiply(const Matrix& a,const Matrix& b){
     Matrix m{};for(int c=0;c<4;++c)for(int r=0;r<4;++r)for(int k=0;k<4;++k)m[c*4+r]+=a[k*4+r]*b[c*4+k];return m;
 }
+// Weight a rigid correction with an acute rotation toward identity.
+// Both the Tabletop reframe and DK64 release bound the input angle.
+inline Matrix ScaleSmallOffset(const Matrix& offset,float weight){
+    Matrix step{};
+    for(unsigned i=0;i<3;++i){
+        for(unsigned j=0;j<3;++j)step[4*i+j]=weight*offset[4*i+j]+(i==j?1.f-weight:0.f);
+        step[12+i]=weight*offset[12+i];
+    }
+    step[15]=1;
+    // Normalize the two axes after the blend and reconstruct a proper
+    // orthonormal basis. The acute-angle guard bounds both norms.
+    const auto normalize=[&](unsigned k){
+        const float n=std::hypot(step[k],step[k+1],step[k+2]);
+        for(int j=0;j<3;++j)step[k+j]/=n;
+    };
+    normalize(0);
+    const float dot=step[0]*step[4]+step[1]*step[5]+step[2]*step[6];
+    for(unsigned j=0;j<3;++j)step[4+j]-=step[j]*dot;
+    normalize(4);
+    step[8]=step[1]*step[6]-step[2]*step[5];
+    step[9]=step[2]*step[4]-step[0]*step[6];
+    step[10]=step[0]*step[5]-step[1]*step[4];
+    return step;
+}
 // N64's m[column][row] is confirmed by gSPTransformVertex. No transpose.
 inline bool InversePerspective(const float* p,Matrix& out){
     float peak=0;for(int i=0;i<16;++i){if(!std::isfinite(p[i]))return false;peak=std::max(peak,std::abs(p[i]));}

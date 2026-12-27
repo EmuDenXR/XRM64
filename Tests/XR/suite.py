@@ -1,5 +1,6 @@
 """Offline Windows XR checks. CI is a subset. Packaging always runs the full suite."""
 import argparse
+import configparser
 import json
 import os
 from pathlib import Path
@@ -56,12 +57,24 @@ def verify_core(expected, results):
         raise ValueError('Failed fixtures: ' + ', '.join(failed))
 
 
+def check_dk64_preset(path):
+    # The title demo jumps every 21 frames with depth readback enabled.
+    # A local GLideN64 override can hide a broken preset in the release.
+    settings = configparser.RawConfigParser()
+    settings.optionxform = str
+    with path.open(encoding='utf-8-sig') as file:
+        settings.read_file(file)
+    if settings.get('DONKEY%20KONG%2064', r'frameBufferEmulation\copyDepthToRDRAM', fallback=None) != '0':
+        raise ValueError(f'DK64 requires depth readback off in {path}')
+
+
 def check_package(package, version):
     if package.name != f'XRM64-{version}-Windows-x64' or not (package / 'XRM64.exe').is_file():
         raise ValueError(f'Expected staged XRM64-{version}-Windows-x64')
     for name in ('Config', 'Save', 'Cache', 'Screenshots', 'Data/Textures', 'Data/RMG-XR/RenderTraces'):
         if (package / name).exists():
             raise ValueError(f'Stage contains user data ({name}). Use a fresh release staging directory.')
+    check_dk64_preset(package / 'Data/GLideN64.custom.ini')
 
 
 def run_step(script, arguments, log, env, timeout):

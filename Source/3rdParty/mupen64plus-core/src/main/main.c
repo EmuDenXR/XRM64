@@ -969,6 +969,8 @@ void new_frame(void)
     }
 }
 
+#include "RmgXrFramePacing.h"
+static int reset_limiter_schedule = 1;
 static void apply_speed_limiter(void)
 {
     static unsigned long totalVIs = 0;
@@ -984,8 +986,9 @@ static void apply_speed_limiter(void)
     const double AdjustedLimit = VILimitMilliseconds * SpeedFactorMultiple;
 
     //if this is the first time or we are resuming from pause
-    if(StartFPSTime == 0 || !resetOnce || lastSpeedFactor != l_SpeedFactor)
+    if(reset_limiter_schedule || StartFPSTime == 0 || !resetOnce || lastSpeedFactor != l_SpeedFactor)
     {
+       reset_limiter_schedule = 0;
        StartFPSTime = CurrentFPSTime;
        totalVIs = 0;
        resetOnce = 1;
@@ -1012,14 +1015,22 @@ static void apply_speed_limiter(void)
     //Reset if the sleep needed is an unreasonable value
     static const double minSleepNeeded = -50;
     static const double maxSleepNeeded = 50;
+    if (sleepTime < minSleepNeeded && sleepTime >= -125.0 && !g_rom_pause &&
+        !l_FrameAdvance && l_MainSpeedLimit && l_SpeedFactor == 100 && !netplay_is_init())
+    {
+        const char *setting = getenv("RMG_XR_FRAME_PACING");
+        if (!setting && !strcmp(ROM_SETTINGS.MD5, "00E2920665F2329B95797A7EAABC2390"))
+            setting = getenv("RMG_XR_CONKER_PACING");
+        if (rmgxr_recover_lag(sleepTime, &StartFPSTime,
+                getenv("RMG_XR_DIRECT_PRESENTING"), setting,
+                l_SpeedFactor, l_MainSpeedLimit, 0))
+            sleepTime = minSleepNeeded;
+    }
     if(sleepTime < minSleepNeeded || sleepTime > (maxSleepNeeded*SpeedFactorMultiple))
     {
        resetOnce = 0;
     }
 
-    if (sleepTime < minSleepNeeded) {
-        totalVIs += (unsigned long)(minSleepNeeded/AdjustedLimit);
-    }
 
     if(l_MainSpeedLimit && sleepTime > 0 && sleepTime < maxSleepNeeded*SpeedFactorMultiple)
     {
@@ -1059,6 +1070,7 @@ static void pause_loop(void)
 {
     if(g_rom_pause)
     {
+        reset_limiter_schedule = 1;
         osd_render();  // draw Paused message in case gfx.updateScreen didn't do it
         VidExt_GL_SwapBuffers();
         while(g_rom_pause)
@@ -1126,6 +1138,78 @@ static void rmgxr_conker_cull_tick(void)
         }
     }
     previous=result;
+}
+
+#include "RmgXrKazooie.h"
+#include "RmgXrTooie.h"
+#include "RmgXrKazooieLoad.h"
+#include "RmgXrTooieTask.h"
+#include "RmgXrBanjoBudget.h"
+
+static rmgxr_banjo_budget banjo_budget;
+static rmgxr_tooie_load tooie_load;
+static rmgxr_bk_load bk_load;
+static int banjo_last_gate=-1,banjo_last_status=-99;
+
+/* Evaluate only at a CPU safe point. Re-check after state loads, including
+ * disabled sessions that may have loaded a state with wider culling planes. */
+static void rmgxr_banjo_visibility_tick(void)
+{
+    const char *md5=ROM_SETTINGS.MD5;
+    const int bk=strcmp(md5,RMGXR_KAZOOIE_US_MD5)==0;
+    const char *flag;
+    int requested,result,gate,fixed;
+    const char *policy;
+    uint32_t used=0;
+    if (!bk && strcmp(md5,RMGXR_TOOIE_US_MD5)!=0) return;
+    flag=getenv(bk ? "RMG_XR_KAZOOIE_CULL" : "RMG_XR_TOOIE_CULL");
+    requested=flag && strcmp(flag,"1")==0 && rmgxr_visibility_requested(
+        getenv("RMG_XR_GAME_VISIBILITY_FIXES"),flag,getenv("RMG_XR_NATIVE_CAMERA"),
+        getenv("RMG_XR_DIRECT_EYES"));
+    policy=getenv("RMG_XR_BANJO_CULL_MODE");
+    fixed=policy && !strcmp(policy,"enabled");
+    if(policy && !fixed && strcmp(policy,"adaptive"))requested=0;
+    gate=requested;
+    if (requested) {
+        if (bk) used=bk_display_list_load(g_dev.rdram.dram,g_dev.rdram.dram_size);
+        else rmgxr_tooie_task(g_dev.rdram.dram,g_dev.rdram.dram_size,&used);
+        requested=rmgxr_banjo_allow(&banjo_budget,used,bk?BK_DL_COMMANDS:3800U);
+        if (bk && g_dev.rdram.dram_size>=0x3835d8U)
+            requested=(fixed?rmgxr_bk_fixed:rmgxr_bk_range)(&bk_load,g_dev.rdram.dram[0x3835d4U/4U],
+                g_dev.rdram.dram[0x381fc8U/4U],used,requested);
+        if (!bk && requested) requested=fixed?4:rmgxr_tooie_range(&tooie_load,used);
+    } else {
+        memset(&banjo_budget,0,sizeof(banjo_budget));
+        memset(&tooie_load,0,sizeof(tooie_load));
+        memset(&bk_load,0,sizeof(bk_load));
+    }
+    result=(bk ? rmgxr_kazooie_tick : rmgxr_tooie_tick)(g_dev.rdram.dram,
+        g_dev.rdram.dram_size,md5,requested,rmgxr_sm64_invalidate,&g_dev.r4300);
+    /* Optional test trace. Avoid per-frame I/O, including while the
+     * renderer stays in the same tier. No ROM paths or player data. */
+    {
+        int state=gate ? requested : -1;
+        int status=result==RMGXR_CULL_APPLIED?RMGXR_CULL_ACTIVE:result;
+        if (state!=banjo_last_gate || status!=banjo_last_status) {
+            const char *path=getenv("RMG_XR_BANJO_VISIBILITY_LOG");
+            banjo_last_gate=state;
+            banjo_last_status=status;
+            if (path && path[0]) {
+                FILE *log=fopen(path,"a");
+                if (log) {
+                    fprintf(log,"%s mode=%s status=%s (%d) commands=%u\n",
+                        bk?"Kazooie":"Tooie",state<0?"disabled":state==0?"budget":
+                        state==2?"compact":state==3?(bk?"extended":"dense"):state==4?"fixed":"wide",status==RMGXR_CULL_ACTIVE?"active":
+                        status<0?"refused":status==RMGXR_CULL_RESTORED?"restored":"idle",
+                        result,(unsigned)used);
+                    fclose(log);
+                }
+            }
+        }
+    }
+    if (result==RMGXR_CULL_APPLIED || result==RMGXR_CULL_RESTORED)
+        DebugMessage(M64MSG_INFO,"Banjo VR %s visibility %s",bk?"Kazooie":"Tooie",
+            result==RMGXR_CULL_APPLIED?"extended":"restored");
 }
 
 #include "RmgXrDK64Visibility.h"
@@ -1364,6 +1448,7 @@ void new_vi(void)
     rmgxr_conker_sky_tick(); /* same CPU-thread/cache-safe point as visibility adapters */
     rmgxr_sm64_cull_tick(); // CPU thread, same scheduling point as cheat cache-safe writes.
     rmgxr_conker_cull_tick();
+    rmgxr_banjo_visibility_tick();
     rmgxr_dk64_visibility_tick();
     rmgxr_core_timing_mark(RMGXR_CT_HOOKS);
     new_frame();
@@ -1923,6 +2008,11 @@ m64p_error main_run(void)
     void* gbcam_backend;
     const struct video_capture_backend_interface* igbcam_backend;
 
+    memset(&banjo_budget,0,sizeof(banjo_budget));
+    memset(&tooie_load,0,sizeof(tooie_load));
+    memset(&bk_load,0,sizeof(bk_load));
+    banjo_last_gate=-1;
+    banjo_last_status=-99;
     /* XXX: select type of flashram from db */
     uint32_t flashram_type = MX29L1100_ID;
 
@@ -2283,6 +2373,7 @@ m64p_error main_run(void)
     /* Startup message on the OSD */
     osd_new_message(OSD_MIDDLE_CENTER, "Mupen64Plus Started...");
 
+    reset_limiter_schedule = 1;
     g_EmulatorRunning = 1;
     StateChanged(M64CORE_EMU_STATE, M64EMU_RUNNING);
 

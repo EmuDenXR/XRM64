@@ -135,9 +135,7 @@ public:
 
 	int getTrianglesCount() const { return triangles.num; }
 
-	bool isClipped(u32 _v0, u32 _v1, u32 _v2) const;
-
-	bool isRejected(u32 _v0, u32 _v1, u32 _v2) const;
+	bool isClipped(u32 _v0, u32 _v1, u32 _v2, bool checkRejectBox = false) const;
 
 	SPVertex & getVertex(u32 _v) { return triangles.vertices[_v&VERTBUFF_MASK]; }
 

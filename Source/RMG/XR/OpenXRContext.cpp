@@ -4078,6 +4078,7 @@ bool OpenXRContext::InitializeWithTiming(QOpenGLContext* openGLContext, QWindow*
     if(impl->standaloneSbs){
         if(!impl->gl)return false;impl->initialized=true;
         if(!impl->InstallDirectBridge()){impl->Destroy();return false;}
+        qputenv("RMG_XR_DIRECT_PRESENTING", "1");
         rmgxr::live_mode::active.store(configuredMode,std::memory_order_release);
         LogInfo("1.00A Standalone Half-SBS initialized without OpenXR runtime or session");return true;
     }
@@ -4109,6 +4110,7 @@ bool OpenXRContext::InitializeWithTiming(QOpenGLContext* openGLContext, QWindow*
         return false;
     }
     rmgxr::live_mode::active.store(configuredMode,std::memory_order_release);
+    qputenv("RMG_XR_DIRECT_PRESENTING", impl->DirectRequested() ? "1" : "0");
     LogInfo(std::string("OpenXR initialized for ") + impl->ModeName() +
             ". Waiting for the runtime to start the session.");
     return true;
@@ -4122,6 +4124,7 @@ bool OpenXRContext::RenderFrame()
 void OpenXRContext::Shutdown()
 {
     impl->Destroy();
+    qputenv("RMG_XR_DIRECT_PRESENTING", "0");
     rmgxr::live_mode::active.store(0,std::memory_order_release);
 }
 
@@ -4135,6 +4138,7 @@ void OpenXRContext::ResetLiveSettings(){
     g_quickSettingsRevision=0;
     impl->liveSessionSettings.Reset();
     // A ROM starts on the desktop until the requested backend succeeds.
+    qputenv("RMG_XR_DIRECT_PRESENTING", "0");
     rmgxr::live_mode::active.store(0,std::memory_order_release);
     // These controls are live even on a Flat boot. Seed them once per ROM,
     // preserving previews across subsequent OpenXR and SBS switches.

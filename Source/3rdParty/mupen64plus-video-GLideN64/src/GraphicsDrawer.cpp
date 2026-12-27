@@ -45,7 +45,7 @@ GraphicsDrawer::~GraphicsDrawer()
 
 void GraphicsDrawer::addTriangle(u32 _v0, u32 _v1, u32 _v2)
 {
-	if (triangles.num > VERTBUFF_SIZE - 16, false)
+	if (triangles.num > ELEMBUFF_SIZE - 3)
 		drawTriangles();
 
 	m_statistics.drawnTris++;
@@ -1910,26 +1910,22 @@ bool keepNativeSkyTriangle(const SPVertex&a,const SPVertex&b,const SPVertex&c){
 }
 }
 
-bool GraphicsDrawer::isClipped(u32 _v0, u32 _v1, u32 _v2) const
+bool GraphicsDrawer::isClipped(u32 _v0, u32 _v1, u32 _v2, bool checkRejectBox) const
 {
-    if(rmgxr::clip_policy::Triangle(triangles.vertices[_v0],triangles.vertices[_v1],triangles.vertices[_v2]))return false;
-    if(keepNativeSkyTriangle(triangles.vertices[_v0],triangles.vertices[_v1],triangles.vertices[_v2]))return false;
-	if ((triangles.vertices[_v0].clip & triangles.vertices[_v1].clip & triangles.vertices[_v2].clip) != 0) {
-		m_statistics.clippedTris++;
-		return true;
-	}
-	return false;
-}
-
-bool GraphicsDrawer::isRejected(u32 _v0, u32 _v1, u32 _v2) const
-{
-    if(rmgxr::clip_policy::Triangle(triangles.vertices[_v0],triangles.vertices[_v1],triangles.vertices[_v2]))return false;
-    // Only bypass the rejection-box path for wholly outside triangles: the
-    // ordinary desktop clip below the native split still removes those pixels.
-    if((triangles.vertices[_v0].clip&triangles.vertices[_v1].clip&triangles.vertices[_v2].clip)&&keepNativeSkyTriangle(triangles.vertices[_v0],triangles.vertices[_v1],triangles.vertices[_v2]))return false;
-	if (!GBI.isRej() || gSP.clipRatio < 2)
-		return false;
-
+    const auto& a = triangles.vertices[_v0];
+    const auto& b = triangles.vertices[_v1];
+    const auto& c = triangles.vertices[_v2];
+    const bool outside = (a.clip & b.clip & c.clip) != 0;
+    const bool reject = checkRejectBox && GBI.isRej() && !(gSP.clipRatio < 2);
+    // Share native admission between clipping and the reject box. Don't
+    // query the XR viewport or camera at all if neither can reject.
+    if (!outside && !reject) return false;
+    if (rmgxr::clip_policy::Triangle(a,b,c)) return false;
+    if (outside) {
+        if (keepNativeSkyTriangle(a,b,c)) return false;
+        ++m_statistics.clippedTris;
+        return true;
+    }
 	static gDPScissor rejectBox;
 	if ((gDP.changed & CHANGED_REJECT_BOX) != 0) {
 		const f32 scissorWidth2 = (gDP.scissor.lrx - gDP.scissor.ulx) * (gSP.clipRatio - 1) * 0.5f;

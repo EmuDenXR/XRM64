@@ -70,6 +70,14 @@ int main(int argc, char** argv)
     assert(!NewestRelease({ReleaseFixture("0.2.3", true)}, "0.2.2"));
     assert(!NewestRelease({ReleaseFixture("0.2.3", false, "bad")}, "0.2.2"));
 
+    const QJsonArray pacingReleases{ReleaseFixture("0.2.4"), ReleaseFixture("0.2.3")};
+    const auto pacing = NewestRelease(pacingReleases, "0.2.3");
+    assert(pacing && pacing->version == "0.2.4");
+    assert(pacing->fileName == "XRM64-0.2.4-Windows-x64.zip");
+    assert(!NewestRelease(pacingReleases, "0.2.4"));
+    assert(!NewestRelease({ReleaseFixture("0.2.4", true)}, "0.2.3"));
+    assert(!NewestRelease({ReleaseFixture("0.2.4", false, "bad")}, "0.2.3"));
+
     QTemporaryDir directory;
     assert(directory.isValid());
     const QDir install(directory.filePath("with spaces & unicode"));

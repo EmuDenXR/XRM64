@@ -60,26 +60,7 @@ public:
         // previous orientation for only one eye during a reframe.
         if(!--remaining){reference=live;return true;}
         const float t=remaining/8.f, weight=t*t*(3-2*t);
-        camera::Matrix step{};
-        for(unsigned i=0;i<3;++i){
-            for(unsigned j=0;j<3;++j)step[4*i+j]=weight*offset[4*i+j]+(i==j?1.f-weight:0.f);
-            step[12+i]=weight*offset[12+i];
-        }
-        step[15]=1;
-        // Normalize the two axes after the blend and reconstruct a proper
-        // orthonormal basis. The acute-angle guard bounds both norms.
-        const auto normalize=[&](unsigned k){
-            const float n=std::hypot(step[k],step[k+1],step[k+2]);
-            for(int j=0;j<3;++j)step[k+j]/=n;
-        };
-        normalize(0);
-        const float dot=step[0]*step[4]+step[1]*step[5]+step[2]*step[6];
-        for(unsigned j=0;j<3;++j)step[4+j]-=step[j]*dot;
-        normalize(4);
-        step[8]=step[1]*step[6]-step[2]*step[5];
-        step[9]=step[2]*step[4]-step[0]*step[6];
-        step[10]=step[0]*step[5]-step[1]*step[4];
-        reference=camera::Multiply(step,live);
+        reference=camera::Multiply(camera::ScaleSmallOffset(offset,weight),live);
         return true;
     }
 };

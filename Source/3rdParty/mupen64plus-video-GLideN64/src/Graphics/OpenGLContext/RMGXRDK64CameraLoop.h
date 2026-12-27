@@ -18,7 +18,35 @@ class Detector {
  uint64_t rom=0; unsigned mode=0;
  Matrix raw{},stable{},correction{};
  // Two specific DK64 guest reset paths measured at distinct positions/headings.
- enum class ResetKind{None,Translation,Rotation};
+ enum class ResetKind{None,Translation,Rotation,ClosedDrift};
+ // Independent of the exact matcher. Its history can be cleared by a
+ // rounding change even during a continuous sequence of guest resets.
+ static constexpr unsigned Period=21;
+ std::array<Matrix,Period> recent{};
+ unsigned filled=0,head=0;
+ Matrix initialAnchor{},residual{};
+ static constexpr unsigned ReleaseFrames=12;
+ unsigned release=0;
+ void Remember(const Matrix& view){
+  recent[head]=view; head=(head+1)%Period;
+  if(filled<Period)++filled;
+ }
+ bool ClosedDrift(const Matrix& view,float jump,float angle)const{
+  // The eye returns to the same position after 20 small steps. The
+  // orientation can still be settling on successive passes (map 200).
+  // Check the whole approach, not just a large delta or a camera turn.
+  if(filled!=Period||jump<5.f||jump>16.f||angle>.16f||
+     Distance(recent[head],view)>.25f||Angle(recent[head],view)>.10f)return false;
+  float travel=0;
+  for(unsigned j=1;j<Period;++j){
+   const auto& a=recent[(head+j-1)%Period];
+   const auto& b=recent[(head+j)%Period];
+   float step=Distance(a,b);
+   if(step<.03f||step>1.6f||Angle(a,b)>.025f)return false;
+   travel+=step;
+  }
+  return travel<=jump*1.20f;
+ }
  ResetKind signature=ResetKind::None;
  Matrix previousView{},previousKey{},previousBase{},signatureAnchor{},signatureTarget{},signatureCorrection{};
  std::array<float,3> previousDelta{};
@@ -51,6 +79,7 @@ class Detector {
   // is much narrower than a generic "large camera movement" heuristic.
   if(Around(d[0],5.45f,.75f)&&Around(d[1],-5.84f,.75f)&&Around(d[2],-6.34f,.75f)&&
      angle>.075f&&angle<.14f)return ResetKind::Rotation;
+  if(ClosedDrift(b,std::hypot(d[0],d[1],d[2]),angle))return ResetKind::ClosedDrift;
   return ResetKind::None;
  }
  bool FollowSignature(const Matrix&view,const std::array<float,3>&step)const{
@@ -61,26 +90,37 @@ class Detector {
   if(signature==ResetKind::Translation)
    return Around(fromAnchor[0],0,.6f)&&Around(fromAnchor[1],.2f,.9f)&&fromAnchor[2]>-2.f&&fromAnchor[2]<15.f&&
           angle<.018f&&Around(step[0],0,.25f)&&Around(step[1],0,.25f)&&step[2]>-1.35f&&step[2]<.25f&&frameAngle<.012f;
-  return Distance(signatureAnchor,view)<13.f&&angle<.14f&&Distance(previousView,view)<1.6f&&frameAngle<.025f;
+  const bool drift=signature==ResetKind::ClosedDrift;
+  return Distance(signatureAnchor,view)<(drift?17.f:13.f)&&angle<(drift?.18f:.14f)&&
+         Distance(previousView,view)<1.6f&&frameAngle<.025f;
  }
- void ClearSignature(){signature=ResetKind::None;signatureMatched=false;previousValid=previousDeltaValid=false;signatureAge=0;}
+ void ClearSignature(){release=filled=head=0;signature=ResetKind::None;signatureMatched=false;previousValid=previousDeltaValid=false;signatureAge=0;}
  void ObserveSignature(const Matrix& key,const Matrix&view,const Matrix&base){
   signatureMatched=false;
-  if(!previousValid){previousKey=key;previousView=view;previousBase=base;previousValid=true;return;}
+  if(!previousValid){Remember(view);previousKey=key;previousView=view;previousBase=base;previousValid=true;return;}
   if(key==previousKey){
    if(signature!=ResetKind::None){signatureCorrection=camera::Multiply(signatureTarget,camera_lock::InverseRigid(view));signatureMatched=true;}
    return;
   }
   const auto step=Step(previousView,view);
   const auto reset=Snap(previousView,view,step);
+  Remember(view);
   if(signature!=ResetKind::None){
-   if(reset==signature&&Distance(signatureAnchor,previousView)<2.5f&&Angle(signatureAnchor,previousView)<.028f)signatureAge=0;
+   // Keep the corrected target on consecutive resets. Replacing it
+   // with the uncorrected pose here produced a one-frame jump. Bound
+   // drift relative to the original anchor as well as the last loop.
+   if(reset==signature&&signatureAge>=18&&signatureAge<=22&&
+      Distance(initialAnchor,previousView)<5.f&&Angle(initialAnchor,previousView)<.10f&&
+      Distance(signatureAnchor,previousView)<5.f&&Angle(signatureAnchor,previousView)<.10f){
+    signatureAnchor=previousView;signatureAge=0;
+   }
+   else if(reset==signature&&Distance(signatureAnchor,previousView)<2.5f&&Angle(signatureAnchor,previousView)<.028f)signatureAge=0;
    else if(FollowSignature(view,step))++signatureAge;
    else{Report("signature-departure");signature=ResetKind::None;}
   }
   if(signature==ResetKind::None&&reset!=ResetKind::None){
-   signature=reset;signatureAnchor=previousView;signatureTarget=length?stable:camera::Multiply(previousBase,previousView);signatureAge=0;
-   ++signatureActivations;Report(reset==ResetKind::Translation?"signature-translation":"signature-rotation");
+   signature=reset;initialAnchor=signatureAnchor=previousView;signatureTarget=length?stable:camera::Multiply(previousBase,previousView);signatureAge=0;
+   ++signatureActivations;Report(reset==ResetKind::ClosedDrift?"signature-drift":reset==ResetKind::Translation?"signature-translation":"signature-rotation");
   }
   if(signature!=ResetKind::None){
    signatureCorrection=camera::Multiply(signatureTarget,camera_lock::InverseRigid(view));signatureMatched=true;
@@ -122,6 +162,25 @@ public:
   observed=true;raw=key;matched=false;misses=0;++frames;if(frames==1||frames%120==0)Report("primary");
   Matrix view;
   if(!camera_lock::ProjectionView(p,view)){if(rejected++<5)Report("decode-reject");ClearHistory();ClearSignature();return false;}
+  // When input resumes mid-cycle, throwing away the entire offset can
+  // itself produce a jump. Only ease out the residual, never the live
+  // game motion or the headset. A cut cancels the correction immediately.
+  if(release&&(!previousValid||Distance(previousView,view)>4.f||Angle(previousView,view)>.07f))
+   release=0;
+  if(Track(key,view,base)){
+   residual=camera::Multiply(camera_lock::InverseRigid(base),signatureMatched?signatureCorrection:correction);
+   release=ReleaseFrames;
+   return true;
+  }
+  if(release&&--release){
+   const float t=float(release)/ReleaseFrames;
+   correction=camera::Multiply(base,camera::ScaleSmallOffset(residual,t*t*(3-2*t)));
+   return matched=true;
+  }
+  return false;
+ }
+private:
+ bool Track(const Matrix&key,const Matrix&view,const Matrix&base){
   ObserveSignature(key,view,base);
   if(length){
    if(key==cycle[(next+length-1)%length].projection||key==cycle[next].projection){
@@ -152,6 +211,7 @@ public:
   }
   return signatureMatched;
  }
+public:
  Matrix CorrectionFor(const float*p,const Matrix&base)const{
   if(!enabled||!std::equal(raw.begin(),raw.end(),p))return base;
   if(signatureMatched)return signatureCorrection;

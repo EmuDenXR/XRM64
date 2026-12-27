@@ -6,6 +6,7 @@
 #include "Graphics/OpenGLContext/RMGXRDisplayListCamera.h"
 #include "RDP.h"
 #include "N64.h"
+#include "RMGXRDK64PhotoDepth.h"
 #include "uCodes/F3D.h"
 #include "uCodes/Turbo3D.h"
 #include "uCodes/T3DUX.h"
@@ -230,7 +231,8 @@ void RSP_ProcessDList()
 		return;
 	}
 
-	if (config.frameBufferEmulation.copyDepthToRDRAM != Config::cdDisable) {
+	if (config.frameBufferEmulation.copyDepthToRDRAM != Config::cdDisable ||
+		rmgxr::dk64_photo::Active(HEADER, RDRAM, RDRAMSize)) {
 		if ((config.generalEmulation.hacks & hack_rectDepthBufferCopyCBFD) != 0) {
 			; // do nothing
 		} else if ((config.generalEmulation.hacks & hack_rectDepthBufferCopyPD) != 0) {

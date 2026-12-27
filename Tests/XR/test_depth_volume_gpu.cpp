@@ -3,6 +3,7 @@
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLContext>
 #include "DepthVolumeGpu.hpp"
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -65,7 +66,22 @@ int main(int argc,char**argv){
   assert(volume.DrawPass(&api,fbo,128,128,m,true,flip,.6f,draw));
   GLboolean mask[4]{};GLint func=0;g->glGetBooleanv(GL_COLOR_WRITEMASK,mask);g->glGetIntegerv(GL_DEPTH_FUNC,&func);assert(mask[0]&&!mask[1]&&mask[2]&&!mask[3]&&func==GL_ALWAYS);
   g->glCullFace(GL_FRONT);assert(volume.DrawPass(&api,fbo,128,128,m,false,flip,.6f,draw)&&callbacks==4);
-  for(auto f:fbo){g->glBindFramebuffer(GL_READ_FRAMEBUFFER,f);for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){unsigned char rgb[4]{};g->glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);const bool inside=x>=32+(f==fbo[1]?8:0)&&x<96+(f==fbo[1]?8:0)&&y>=32&&y<96;const int expected=sceneDepth==.5f&&inside?102:255;assert(std::abs(int(rgb[0])-expected)<=1&&rgb[3]==255);}float z=0;g->glReadPixels(64,64,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&z);assert(std::abs(z-sceneDepth)<.0001f);}
+  // Read the full color target once per eye. A separate GPU sync for
+  // each pixel can exceed the test timeout on slower drivers.
+  for(auto f:fbo){
+   g->glBindFramebuffer(GL_READ_FRAMEBUFFER,f);
+   std::array<unsigned char,128*128*4> rgba{};
+   g->glReadPixels(0,0,128,128,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+   for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){
+    const auto* rgb=rgba.data()+4*(y*128+x);
+    const bool inside=x>=32+(f==fbo[1]?8:0)&&x<96+(f==fbo[1]?8:0)&&y>=32&&y<96;
+    const int expected=sceneDepth==.5f&&inside?102:255;
+    assert(std::abs(int(rgb[0])-expected)<=1&&rgb[3]==255);
+   }
+   float z=0;
+   g->glReadPixels(64,64,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&z);
+   assert(std::abs(z-sceneDepth)<.0001f);
+  }
  }
  volume.Destroy(&api);assert(g->glGetError()==GL_NO_ERROR);
  std::cout<<"Depth volume GPU PASS: two eye offsets, only terrain inside volume darkens, foreground/beyond-volume surfaces unchanged, scene depth/alpha retained, callback counts and GL state restored\n";

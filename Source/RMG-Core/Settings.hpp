@@ -517,6 +517,8 @@ enum class SettingsID
     GUI_XR_PaperBattleOptions, GUI_XR_HideSky,
     GUI_XR_FixDK64Visibility,
     GUI_XR_FixDK64NoBudget,
+    GUI_XR_FixBanjoVisibility,
+    GUI_XR_FixBanjoNoBudget,
     Invalid
 };
 

@@ -30,11 +30,19 @@ inline bool HasAnchors(const Map& map,const Water& water,const Levels& levels) {
  for (const auto& p:levels) if (p.valid || p.pending) return true;
  return false;
 }
+// Spiral Mountain's single camera box suppresses distant outdoor
+// terrain while the original camera is near the house. An elevated XR
+// view can see both at once. Only extend this exact opaque map when
+// both terrain and extended-object visibility are enabled.
+inline bool ExtendedExterior() {
+ const char*props=std::getenv("RMG_XR_KAZOOIE_CULL");
+ return props && !std::strcmp(props,"1") && VisibilityRequested("RMG_XR_BANJO_STATIC_MAP");
+}
 inline bool extra=false;
 struct Group {unsigned anchor=0;std::vector<unsigned> calls;};
 struct Plan {
  const unsigned char*ram=nullptr;unsigned bytes=0,model=0,base=0,geo=0,first=0,end=0,root=0,rootBytes=0;
- unsigned originalCount=0,extraCount=0,visitedCount=0,groupIndex=0;bool valid=false,cameraOutsideWitness=false;
+ unsigned originalCount=0,extraCount=0,visitedCount=0,groupIndex=0;bool valid=false,cameraOutsideWitness=false,includeExterior=false;
  std::array<Group,301>groups{};unsigned groupCount=0;
  std::vector<unsigned>original,expanded;std::bitset<4096>visited;std::bitset<6791>witness,leaves;
  unsigned w(unsigned a)const{unsigned v=0;if(a<=bytes&&bytes-a>=4)std::memcpy(&v,ram+a,4);return v;}
@@ -63,7 +71,7 @@ struct Plan {
      std::vector<unsigned>child;if(!Walk(p+unsigned(offsets[i]),depth+1,child,collect))return false;
      const bool localWitness=std::any_of(child.begin(),child.end(),[&](unsigned a){return witness[(a-base)/8];});
      if(collect&&op==15&&localWitness)cameraOutsideWitness=true;
-     const bool proved=op==13||localWitness||(!collect&&op==15&&cameraOutsideWitness);
+     const bool proved=op==13||localWitness||(!collect&&op==15&&(cameraOutsideWitness||includeExterior));
      if(proved)out.insert(out.end(),child.begin(),child.end());
     }
    }else return false;
@@ -89,6 +97,11 @@ struct Plan {
   }
   std::vector<unsigned>evidence;
   if(original.empty()||!Walk(geo,0,evidence,true)||leaves.count()!=300)return false;
+  // The hashed tree above contains only area 0 OUTSIDE commands. Do
+  // not relax appendage selection or blend in a different map or pass.
+  includeExterior=ExtendedExterior() && w(model+32)==0x5b590 &&
+     w(model+0x5b590)==0x01000898 && w(model+0x5b594)==0xfe0c0fa0 &&
+     w(model+0x5b598)==0x14b40064 && h(model+0x5b59c)==0x1b58;
   visited.reset();leaves.reset();visitedCount=0;
   if(!Walk(geo,0,expanded)||leaves.count()!=300)return false;
   std::vector<unsigned>ordered;for(auto a:expanded)if(witness[(a-base)/8])ordered.push_back(a);if(ordered!=original)return false;

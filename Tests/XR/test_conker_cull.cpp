@@ -1,4 +1,6 @@
 #include "../../Source/3rdParty/mupen64plus-core/src/main/RmgXrConkerCullTest.h"
+#include "../../Source/3rdParty/mupen64plus-core/src/main/RmgXrFramePacing.h"
+#include "../../Source/3rdParty/mupen64plus-video-GLideN64/src/RMGXRConkerBatch.h"
 #include "../../Source/3rdParty/mupen64plus-core/src/main/RmgXrVisibilityPolicy.h"
 #include <array>
 #include <cassert>
@@ -6,6 +8,40 @@
 static unsigned invalidations=0;
 static void invalidate(void*,uint32_t address,size_t size){assert(!address&&!size);++invalidations;}
 int main(int argc,char**){
+ using rmgxr::conker::CanAppend;
+ for(unsigned cmd=0;cmd<256;++cmd) {
+    const bool tri4=cmd>=0x10 && cmd<=0x1f;
+    assert(CanAppend(cmd,0x10,12,true,false,true)==tri4);
+    assert(CanAppend(0x1f,cmd,60,true,false,true)==tri4);
+ }
+ assert(!CanAppend(16,17,12,false,false,true));
+ assert(!CanAppend(16,17,12,true,true,true));
+ assert(!CanAppend(16,17,12,true,false,false));
+ assert(!CanAppend(16,17,0,true,false,true));
+ assert(!CanAppend(16,17,63,true,false,true));
+ assert(!CanAppend(16,17,84,true,false,true));
+ for(unsigned flags=0;flags<16;flags++)
+    assert(rmgxr::conker::Opaque(flags&1,flags&2,flags&4,flags&8)==(flags==1));
+ assert(!CanAppend(16,17,~0U,true,false,true));
+ uint64_t start=1000;
+ auto recover=[&](double ms){return rmgxr_recover_lag(ms,&start,"1",nullptr,100,1,0);};
+ assert(!recover(1)&&!recover(-50)&&!recover(-125.01)&&!recover(-1000));
+ assert(!rmgxr_recover_lag(-65,&start,nullptr,nullptr,100,1,0));
+ assert(!rmgxr_recover_lag(-65,&start,"0",nullptr,100,1,0));
+ assert(!rmgxr_recover_lag(-65,&start,"1","0",100,1,0));
+ assert(!rmgxr_recover_lag(-65,&start,"1","1",250,1,0));
+ assert(!rmgxr_recover_lag(-65,&start,"1","1",100,0,0));
+ assert(!rmgxr_recover_lag(-65,&start,"1","1",100,1,1));
+ for(int hz : {50,60})for(int lag=51;lag<=125;++lag){
+    uint64_t origin=100;
+    assert(rmgxr_recover_lag(-lag,&origin,"1",nullptr,100,1,0));
+    assert(origin==100u+lag-50);
+    assert(3*1000./hz >= 50); // at most three VI periods of retained debt
+ }
+ assert(start==1000);
+ assert(recover(-70.2)&&start==1021);
+ assert(recover(-125)&&start==1096);
+ assert(recover(-50.01)&&start==1097);
  assert(rmgxr_visibility_requested(nullptr,nullptr,"1","1"));
  assert(rmgxr_visibility_requested("1","1","1","1"));
  assert(!rmgxr_visibility_requested("0","1","1","1"));

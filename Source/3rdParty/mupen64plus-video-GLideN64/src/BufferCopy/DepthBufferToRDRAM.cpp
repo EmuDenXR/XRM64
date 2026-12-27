@@ -12,6 +12,7 @@
 #include <Textures.h>
 #include <Config.h>
 #include <N64.h>
+#include "RMGXRDK64PhotoDepth.h"
 #include <VI.h>
 
 #include <Graphics/Context.h>
@@ -242,7 +243,12 @@ bool DepthBufferToRDRAM::_copy(u32 _startAddress, u32 _endAddress)
 
 	PixelBufferBinder<PixelReadBuffer> binder(m_pbuf.get());
 	const FramebufferTextureFormats & fbTexFormats = gfxContext.getFramebufferTextureFormats();
-	m_pbuf->readPixels(x0, y0, width, height, fbTexFormats.depthFormat, fbTexFormats.depthType);
+	// The desktop attachment is packed D24S8. DK64 needs the source
+	// camera's depth, not packed stencil bits interpreted as floats.
+	if (rmgxr::dk64_photo::Active(HEADER, RDRAM, RDRAMSize))
+		m_pbuf->readPixels(x0, y0, width, height, colorFormat::DEPTH, datatype::FLOAT);
+	else
+		m_pbuf->readPixels(x0, y0, width, height, fbTexFormats.depthFormat, fbTexFormats.depthType);
 	u8 * pixelData = (u8*)m_pbuf->getDataRange(0, width * height * fbTexFormats.depthFormatBytes);
 	if (pixelData == nullptr)
 		return false;

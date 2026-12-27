@@ -18,7 +18,7 @@ struct Fix {
     bool banjo=false;
     const char*rom=nullptr;
 };
-inline constexpr std::array<Fix,7> Fixes{{
+inline constexpr std::array<Fix,9> Fixes{{
     {SettingsID::GUI_XR_FixWorldVisibility, "RMG_XR_SM64_CULL_PROFILE", "Reduce object culling",
      "Keeps supported objects visible when you look past the edges of Mario's original camera view.", true, true},
     {SettingsID::GUI_XR_FixWorldVisibility, "RMG_XR_CONKER_WORLD_CULL_TEST", "Reduce world geometry culling",
@@ -28,11 +28,15 @@ inline constexpr std::array<Fix,7> Fixes{{
     {SettingsID::GUI_XR_FixSkyHorizontal, "RMG_XR_CONKER_SKY_HORIZONTAL", "Reduce side-to-side sky culling (experimental)",
      "Widens the sky to the left and right. Requires Reduce sky culling.", false, false},
     {SettingsID::GUI_XR_FixWorldVisibility, "RMG_XR_BANJO_WORLD_CULL", "Reduce terrain and water culling",
-     "Keeps terrain and water visible beyond the camera edges. Objects still use the original visibility rules.", true, false, true},
+     "Keeps terrain and water visible beyond the camera edges.", true, false, true},
     {SettingsID::GUI_XR_FixGameCameraZoom,"RMG_XR_GAME_CAMERA_ZOOM","Preserve game camera zoom",
      "Preserves Army Men sniper magnification in native VR. Normal camera size and HUD stay unchanged. Restart the game after changing this option.",true,false,false,"B8085C2EDB1C6D23E52ED8C06D92B4F8"},
     {SettingsID::GUI_XR_FixDK64Visibility,"RMG_XR_DK64_WORLD_VISIBILITY","Disable culling",
-     "Applies to loaded scenery and supported objects in Adventure mode.",false,false,false,"9EC41ABF2519FC386CADD0731F6E868C"}
+     "Applies to loaded scenery and supported objects in Adventure mode.",false,false,false,"9EC41ABF2519FC386CADD0731F6E868C"},
+    {SettingsID::GUI_XR_FixBanjoVisibility,"RMG_XR_KAZOOIE_CULL","Disable culling",
+     "Applies to loaded objects, terrain and water. Safety limits still apply.",false,false,false,"B29599651A13F681C9923D69354BF4A3"},
+    {SettingsID::GUI_XR_FixBanjoVisibility,"RMG_XR_TOOIE_CULL","Disable culling",
+     "Applies to loaded objects and scenery. Room and safety limits still apply.",false,false,false,"40E98FAA24AC3EBE1D25CB5E5DDF49E4"}
 }};
 inline bool Supported(const Fix& fix, std::string_view md5) {
     if(fix.rom)return md5==fix.rom;
@@ -51,7 +55,8 @@ inline DK64Mode DK64Selection(bool enabled, bool noBudget) {
 class Session {
     static constexpr const char* Common="RMG_XR_GAME_VISIBILITY_FIXES";
     struct Previous { std::string value; bool present=false; };
-    std::array<Previous,Fixes.size()+1> previous{};
+    static constexpr const char* BanjoPolicy="RMG_XR_BANJO_CULL_MODE";
+    std::array<Previous,Fixes.size()+2> previous{};
     static void Set(const char* name, const char* value) {
 #ifdef _WIN32
         _putenv_s(name,value?value:"");
@@ -59,16 +64,19 @@ class Session {
         if(value) setenv(name,value,1); else unsetenv(name);
 #endif
     }
-    static const char* Name(unsigned i) { return i<Fixes.size()?Fixes[i].environment:Common; }
+    static const char* Name(unsigned i) { return i<Fixes.size()?Fixes[i].environment:(i==Fixes.size()?Common:BanjoPolicy); }
 public:
     template<class Read> Session(std::string_view md5, bool disabled, Read read) {
         for(unsigned i=0;i<previous.size();++i) {
             if(const char* old=std::getenv(Name(i))) previous[i]={old,true};
         }
+        Set(BanjoPolicy,"disabled");
         bool sky=false;
         for(unsigned i=0;i<Fixes.size();++i) {
             const auto& fix=Fixes[i];
             bool enabled=!disabled && Supported(fix,md5) && read(fix.setting);
+            if(fix.setting==SettingsID::GUI_XR_FixBanjoVisibility && enabled)
+                Set(BanjoPolicy,read(SettingsID::GUI_XR_FixBanjoNoBudget)?"enabled":"adaptive");
             if(i==2) sky=enabled;
             if(i==3) enabled=enabled&&sky;
             if(fix.setting==SettingsID::GUI_XR_FixDK64Visibility) {

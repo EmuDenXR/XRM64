@@ -3,6 +3,7 @@
 #include <cmath>
 #include "GLideN64.h"
 #include "N64.h"
+#include "RMGXRDK64PhotoDepth.h"
 #include "GBI.h"
 #include "RSP.h"
 #include "RDP.h"
@@ -1104,7 +1105,8 @@ void gDPFullSync()
 		FrameBuffer_CopyToRDRAM(gDP.colorImage.address, config.frameBufferEmulation.copyToRDRAM == Config::ctSync);
 
 	if (RSP.LLE) {
-		if (config.frameBufferEmulation.copyDepthToRDRAM != Config::cdDisable && !FBInfo::fbInfo.isSupported())
+		if ((config.frameBufferEmulation.copyDepthToRDRAM != Config::cdDisable ||
+			 rmgxr::dk64_photo::Active(HEADER, RDRAM, RDRAMSize)) && !FBInfo::fbInfo.isSupported())
 			FrameBuffer_CopyDepthBuffer(gDP.colorImage.address);
 	}
 

@@ -11,7 +11,10 @@
 namespace UserInterface::Widget {
 class VRFixesWidget : public QGroupBox {
     std::string profile;
-    QComboBox* dk64Mode=nullptr;
+    SettingsID onKey=SettingsID::GUI_XR_FixDK64Visibility;
+    SettingsID fixedKey=SettingsID::GUI_XR_FixDK64NoBudget;
+    bool kazooie=false;
+    QComboBox* cullingMode=nullptr;
     std::array<QCheckBox*,RMGVRFixes::Fixes.size()> boxes{};
 public:
     VRFixesWidget(const std::string& md5, const QString& game, QWidget* parent=nullptr)
@@ -37,33 +40,38 @@ public:
         for(unsigned i=0;i<boxes.size();++i) {
             const auto& fix=RMGVRFixes::Fixes[i];
             if(!RMGVRFixes::Supported(fix,md5))continue;
-            if(fix.setting==SettingsID::GUI_XR_FixDK64Visibility) {
+            // Kazooie's terrain and object switches now share one control.
+            if(fix.banjo){kazooie=true;continue;}
+            const bool banjo=fix.setting==SettingsID::GUI_XR_FixBanjoVisibility;
+            if(banjo || fix.setting==SettingsID::GUI_XR_FixDK64Visibility) {
+                onKey=fix.setting;
+                if(banjo)fixedKey=SettingsID::GUI_XR_FixBanjoNoBudget;
                 using Mode=RMGVRFixes::DK64Mode;
                 auto* title=new QLabel(tr(fix.title),this);
                 layout->addWidget(title);
-                dk64Mode=new QComboBox(this);
-                dk64Mode->setObjectName(QString::fromLatin1(fix.environment));
-                dk64Mode->setAccessibleName(title->text());
-                title->setBuddy(dk64Mode);
+                cullingMode=new QComboBox(this);
+                cullingMode->setObjectName(QString::fromLatin1(fix.environment));
+                cullingMode->setAccessibleName(title->text());
+                title->setBuddy(cullingMode);
                 auto option=[this](Mode value,const QString& text,const QString& help) {
-                    dk64Mode->addItem(text,static_cast<int>(value));
-                    dk64Mode->setItemData(dk64Mode->count()-1,help,Qt::ToolTipRole);
+                    cullingMode->addItem(text,static_cast<int>(value));
+                    cullingMode->setItemData(cullingMode->count()-1,help,Qt::ToolTipRole);
                 };
-                option(Mode::Enabled,tr("Enabled"),tr("Show more loaded objects without the adaptive limit. Busy scenes may run slower."));
-                option(Mode::Adaptive,tr("Adaptive (recommended)"),tr("Show more loaded objects and limit extra draws in busy scenes."));
+                option(Mode::Enabled,tr("Enabled"),banjo?tr("Use a fixed extended range. Busy scenes may run slower."):tr("Show more loaded objects without the adaptive limit. Busy scenes may run slower."));
+                option(Mode::Adaptive,banjo?tr("Adaptive"):tr("Adaptive (recommended)"),banjo?tr("Recommended. Reduce extra drawing in busy scenes to keep the game smooth."):tr("Show more loaded objects and limit extra draws in busy scenes."));
                 option(Mode::Disabled,tr("Disabled"),tr("Use the game's original visibility rules."));
-                layout->addWidget(dk64Mode);
+                layout->addWidget(cullingMode);
                 auto* help=new QLabel(this);
-                help->setObjectName("dk64CullingDescription");
+                help->setObjectName(banjo?"banjoCullingDescription":"dk64CullingDescription");
                 help->setWordWrap(true);
                 layout->addWidget(help);
                 auto updateHelp=[this,help] {
-                    const QString text=dk64Mode->currentData(Qt::ToolTipRole).toString();
+                    const QString text=cullingMode->currentData(Qt::ToolTipRole).toString();
                     help->setText(text);
-                    dk64Mode->setToolTip(text);
-                    dk64Mode->setAccessibleDescription(text);
+                    cullingMode->setToolTip(text);
+                    cullingMode->setAccessibleDescription(text);
                 };
-                connect(dk64Mode,&QComboBox::currentIndexChanged,this,updateHelp);
+                connect(cullingMode,&QComboBox::currentIndexChanged,this,updateHelp);
                 updateHelp();
                 addNote(tr(fix.description));
                 ++count;
@@ -89,10 +97,10 @@ public:
         Reload();
     }
     void Reload(bool defaults=false) {
-        if(dk64Mode) {
-            const bool on=!defaults && CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64Visibility,profile);
-            const auto mode=RMGVRFixes::DK64Selection(on,on && CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64NoBudget,profile));
-            dk64Mode->setCurrentIndex(dk64Mode->findData(static_cast<int>(mode)));
+        if(cullingMode) {
+            const bool on=!defaults && CoreSettingsGetBoolValue(onKey,profile);
+            const auto mode=RMGVRFixes::DK64Selection(on,on && CoreSettingsGetBoolValue(fixedKey,profile));
+            cullingMode->setCurrentIndex(cullingMode->findData(static_cast<int>(mode)));
         }
         for(unsigned i=0;i<boxes.size();++i)if(boxes[i]) {
             const auto& fix=RMGVRFixes::Fixes[i];
@@ -104,11 +112,12 @@ public:
         if(!md5.empty() && profile==RMGVRSettings::ProfileSection(md5)) Save();
     }
     void Save() {
-        if(dk64Mode) {
+        if(cullingMode) {
             using Mode=RMGVRFixes::DK64Mode;
-            const auto mode=static_cast<Mode>(dk64Mode->currentData().toInt());
-            CoreSettingsSetValue(SettingsID::GUI_XR_FixDK64Visibility,profile,mode!=Mode::Disabled);
-            CoreSettingsSetValue(SettingsID::GUI_XR_FixDK64NoBudget,profile,mode==Mode::Enabled);
+            const auto mode=static_cast<Mode>(cullingMode->currentData().toInt());
+            CoreSettingsSetValue(onKey,profile,mode!=Mode::Disabled);
+            CoreSettingsSetValue(fixedKey,profile,mode==Mode::Enabled);
+            if(kazooie)CoreSettingsSetValue(SettingsID::GUI_XR_FixWorldVisibility,profile,mode!=Mode::Disabled);
         }
         for(unsigned i=0;i<boxes.size();++i)if(boxes[i])
             CoreSettingsSetValue(RMGVRFixes::Fixes[i].setting,profile,boxes[i]->isChecked());

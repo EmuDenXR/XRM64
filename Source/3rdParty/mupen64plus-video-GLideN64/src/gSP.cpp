@@ -18,6 +18,8 @@
 #include "Config.h"
 #include "Log.h"
 #include "RMGXRNativeClipPolicy.h"
+#include "RMGXRConkerBatch.h"
+#include "Debugger.h"
 #include "DisplayWindow.h"
 #include "Graphics/OpenGLContext/RMGXRForcedProjection.h"
 #include "Graphics/OpenGLContext/RMGXRDisplayListCamera.h"
@@ -37,7 +39,8 @@ static bool g_ConkerUcode;
 
 void gSPFlushTriangles()
 {
-	if ((gSP.geometryMode & G_SHADING_SMOOTH) == 0) {
+	const bool smooth = (gSP.geometryMode & G_SHADING_SMOOTH) != 0;
+	if (!smooth) {
 		dwnd().getDrawer().drawTriangles();
 		return;
 	}
@@ -85,14 +88,10 @@ void gSPTriangle(u32 v0, u32 v1, u32 v2)
 {
 	GraphicsDrawer & drawer = dwnd().getDrawer();
 	if ((v0 < INDEXMAP_SIZE) && (v1 < INDEXMAP_SIZE) && (v2 < INDEXMAP_SIZE)) {
-		if (drawer.isClipped(v0, v1, v2)) {
-			DebugMsg(DEBUG_NORMAL, "Triangle clipped (%i, %i, %i)\n", v0, v1, v2);
-			return;
-		}
-		if (drawer.isRejected(v0, v1, v2)) {
-			DebugMsg(DEBUG_NORMAL, "Triangle rejected (%i, %i, %i)\n", v0, v1, v2);
-			return;
-		}
+		if (drawer.isClipped(v0, v1, v2, true)) {
+            DebugMsg(DEBUG_NORMAL, "Triangle clipped or rejected (%i, %i, %i)\n", v0, v1, v2);
+            return;
+        }
 		drawer.addTriangle(v0, v1, v2);
 		DebugMsg(DEBUG_NORMAL, "Triangle #%i added (%i, %i, %i)\n", gSP.tri_num++, v0, v1, v2);
 	}
@@ -124,11 +123,55 @@ void gSP4Triangles(const u32 v00, const u32 v01, const u32 v02,
 	DebugMsg(DEBUG_NORMAL, "gSP4Triangle (%i, %i, %i)-(%i, %i, %i)-(%i, %i, %i)-(%i, %i, %i)\n",
 			 v00, v01, v02, v10, v11, v12, v20, v21, v22, v30, v31, v32);
 
+    // This handler is registered only for F3DEX2CBFD. Other microcodes
+    // reuse these opcode values for unrelated state changes.
+    auto& drawer = dwnd().getDrawer();
+    static const bool enabled = [] {
+        const char* value = std::getenv("RMG_XR_CONKER_TRI4");
+        return !value || std::strcmp(value, "1") == 0;
+    }();
+    const bool pending = drawer.getTrianglesCount() != 0;
+    bool join = enabled && g_ConkerUcode && rmgxr::conker::Tri4(RSP.cmd)
+        && rmgxr::conker::Tri4(RSP.nextCmd) && (RSP.count < 0 || RSP.count > 1)
+        && RSP.PC[RSP.PCi] <= RDRAMSize && RDRAMSize - RSP.PC[RSP.PCi] >= 8
+        && !g_debugger.isCaptureMode() && !g_debugger.isDebugMode();
+#ifdef DEBUG_DUMP
+    if (IsDump()) join = false;
+#endif
+    if (pending || join) {
+        for (u32 v : {v00,v01,v02,v10,v11,v12,v20,v21,v22,v30,v31,v32}) {
+            if (v >= INDEXMAP_SIZE || !rmgxr::clip_policy::RawVertex(drawer.getVertex(v))) {
+                if (pending) drawer.drawTriangles();
+                join = false;
+                break;
+            }
+        }
+    }
 	gSPTriangle(v00, v01, v02);
 	gSPTriangle(v10, v11, v12);
 	gSPTriangle(v20, v21, v22);
 	gSPTriangle(v30, v31, v32);
-	gSPFlushTriangles();
+    // Projected shadows and translucent/decal passes depend on draw boundaries.
+    if (join && rmgxr::conker::Opaque(gDP.otherMode.depthMode == ZMODE_OPA,
+            gDP.otherMode.forceBlender, gDP.otherMode.alphaCompare, gDP.otherMode.cvgXAlpha) &&
+        rmgxr::conker::CanAppend(RSP.cmd, RSP.nextCmd,
+            drawer.getTrianglesCount(), (gSP.geometryMode & G_SHADING_SMOOTH) != 0,
+            config.generalEmulation.enableCoverage != 0,
+            (gSP.geometryMode & G_ZBUFFER) && gDP.otherMode.depthSource == G_ZS_PIXEL &&
+            gDP.otherMode.depthCompare && gDP.otherMode.depthUpdate &&
+            gDP.colorImage.address != gDP.depthImageAddress) &&
+            rmgxr::clip_policy::Requested()) {
+        static unsigned joined = 0;
+        if (++joined == 1 || joined % 100000 == 0)
+            LOG(LOG_MINIMAL, "Conker TRI4 combined boundaries=%u", joined);
+        return;
+    }
+    // Do not let a following TRI1/TRI2 stretch a combined batch past
+    // the native depth-layer limit. Keep original flushes on the OFF path.
+    if (pending && enabled && g_ConkerUcode)
+        drawer.drawTriangles();
+    else
+        gSPFlushTriangles();
 }
 
 gSPInfo gSP;

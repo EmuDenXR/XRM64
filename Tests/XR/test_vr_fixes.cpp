@@ -22,6 +22,9 @@ int CoreSettingsGetIntValue(SettingsID id,std::string profile){
 int main(){
     std::map<SettingsID,bool> values{{SettingsID::GUI_XR_FixWorldVisibility,true},
         {SettingsID::GUI_XR_FixGameCameraZoom,true},{SettingsID::GUI_XR_FixSkySectors,false},{SettingsID::GUI_XR_FixSkyHorizontal,true}};
+    values[SettingsID::GUI_XR_FixBanjoVisibility]=false;
+    values[SettingsID::GUI_XR_FixBanjoNoBudget]=false;
+    _putenv_s("RMG_XR_BANJO_CULL_MODE","prior");
     auto read=[&](SettingsID id){return values.at(id);};
     _putenv_s("RMG_XR_SM64_CULL_PROFILE","parent");
     _putenv_s("RMG_XR_CONKER_WORLD_CULL_TEST","");
@@ -45,6 +48,24 @@ int main(){
         assert(env(Fixes[4].environment)=="1");
         for(unsigned i=0;i<4;++i)assert(env(Fixes[i].environment)=="0");}
     {Session game("B8085C2EDB1C6D23E52ED8C06D92B4F8",false,read);assert(env(Fixes[5].environment)=="1");}
+    values[SettingsID::GUI_XR_FixBanjoVisibility]=true;
+    for(bool disabled:{false,true}){
+        for(bool bk:{false,true}){
+            Session game(bk?"B29599651A13F681C9923D69354BF4A3":"40E98FAA24AC3EBE1D25CB5E5DDF49E4",disabled,read);
+            assert(env("RMG_XR_BANJO_CULL_MODE")== (disabled?"disabled":"adaptive"));
+            assert(env("RMG_XR_KAZOOIE_CULL")==(!disabled&&bk?"1":"0"));
+            assert(env("RMG_XR_TOOIE_CULL")==(!disabled&&!bk?"1":"0"));
+            assert(env("RMG_XR_BANJO_WORLD_CULL")==(!disabled&&bk?"1":"0"));
+            assert(env("RMG_XR_DK64_WORLD_VISIBILITY")=="0");
+        }
+    }
+    assert(env("RMG_XR_BANJO_CULL_MODE")=="prior");
+    values[SettingsID::GUI_XR_FixBanjoNoBudget]=true;
+    { Session s("40E98FAA24AC3EBE1D25CB5E5DDF49E4",false,read);
+      assert(env("RMG_XR_BANJO_CULL_MODE")=="enabled"); }
+    values[SettingsID::GUI_XR_FixBanjoVisibility]=false;
+    { Session s("40E98FAA24AC3EBE1D25CB5E5DDF49E4",false,read);
+      assert(env("RMG_XR_BANJO_CULL_MODE")=="disabled"); }
     // VR fixes are stored separately from an independent placement profile.
     const char* const dkFlag="RMG_XR_DK64_WORLD_VISIBILITY";
     values[SettingsID::GUI_XR_FixDK64Visibility]=false;
