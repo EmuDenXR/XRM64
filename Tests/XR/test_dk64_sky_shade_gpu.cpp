@@ -15,8 +15,9 @@ int main(int argc,char**argv){
  const auto loc=[&](const char*n){return program.uniformLocation(n);};
  gpu->glUniform1i(loc("uRMGXRDirectProjectionEnabled"),1);const float mapping[]{1,1,0,0};gpu->glUniform4fv(loc("uRMGXRDirectSourceToNdc"),1,mapping);
  const std::array<float,4> aperture{-0.9375f,-0.65833333f,0.93125f,0.66666667f};gpu->glUniform4fv(loc("uRMGXRStereoWindowScissor"),1,aperture.data());
- // The old and new aperture options give bit-identical colors for an
- // unrotated constant-W source plane; only projective interpolation changes.
+ // At constant W both interpolation paths must reproduce the same
+ // gradient and aperture. Avoid implementation-specific RGBA8 dithering.
+ gpu->glDisable(GL_DITHER);
  camera::Matrix front{};front[0]=front[5]=front[15]=1;
  gpu->glUniform4fv(loc("uRMGXRDirectClipFromPlane"),4,front.data());
  std::array<std::vector<unsigned char>,2> flatPixels;
@@ -25,7 +26,34 @@ int main(int argc,char**argv){
   gpu->glClearColor(1,0,1,1);gpu->glClear(GL_COLOR_BUFFER_BIT);gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);
   flatPixels[mode-1].resize(kEyeWidth*kEyeHeight*4);gpu->glReadPixels(0,0,kEyeWidth,kEyeHeight,GL_RGBA,GL_UNSIGNED_BYTE,flatPixels[mode-1].data());
  }
- assert(flatPixels[0]==flatPixels[1]);
+ unsigned flatCovered=0, flatTies=0;
+ for(unsigned y=0;y<kEyeHeight;++y)for(unsigned x=0;x<kEyeWidth;++x){
+  const double sx=2.*(x+.5)/kEyeWidth-1, sy=2.*(y+.5)/kEyeHeight-1;
+  const bool inside=sx>aperture[0]&&sx<aperture[2]&&sy>aperture[1]&&sy<aperture[3];
+  const auto i=4*(y*kEyeWidth+x);
+  const std::array<int,4> expected=inside
+   ? std::array<int,4>{int(std::round((.50+.08*sy)*255)),int(std::round((.68+.08*sy)*255)),
+                       int(std::round((.98+.005*sy)*255)),255}
+   : std::array<int,4>{255,0,255,255};
+  flatCovered+=inside;
+  for(unsigned c=0;c<4;++c){
+   const int a=flatPixels[0][i+c], b=flatPixels[1][i+c];
+   // Red at the center row is exactly 127.5 in UNORM8. Mesa can
+   // interpolate on opposite sides of the rounding tie at constant W.
+   if(inside&&c==0&&2*y+1==kEyeHeight&&(a==127||a==128)&&(b==127||b==128)){
+    flatTies+=a!=b;
+    continue;
+   }
+   const int tolerance=inside&&c<3 ? 1 : 0;
+   if(a!=b||std::abs(a-expected[c])>tolerance){
+    std::cerr<<"Flat sky mismatch at "<<x<<","<<y<<" channel "<<c
+             <<": "<<a<<" / "<<b<<", expected "<<expected[c]<<"\n";
+    return 1;
+   }
+  }
+ }
+ assert(flatCovered>0&&flatCovered<kEyeWidth*kEyeHeight);
+ std::cout<<"Flat sky: "<<flatCovered<<" covered, "<<flatTies<<" center-row rounding differences\n";
  unsigned samples=0,bad=0,clipped=0;float maxErr=0; const bool baseline=std::getenv("RMG_DK64_TEST_BASELINE")!=nullptr;
  const float window[]{0,0,baseline?1.f:2.f,0};gpu->glUniform4fv(loc("uRMGXRStereoWindow"),1,window);
  for(const auto& base:CapturedSkyAngles)for(float scale:{.4f,1.f,10.f})for(int copy:{-1,0,1}){
