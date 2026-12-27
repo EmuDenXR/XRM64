@@ -74,7 +74,12 @@ std::string getStorageFileName(const opengl::GLInfo & _glinfo, const char * _fil
         path << ".rmgxr-113l";
         // Retain the proven combiner keys for up-front rebuild, and preserve the
         // previous binaries for rollback. Desktop cache namespace is untouched.
-        if(std::string(_fileExtension)=="shaders")path << "-123g";
+        if(std::string(_fileExtension)=="shaders"){
+            path << "-123g";
+            const char*dkSky=std::getenv("RMG_XR_DK64_SKY_WORLD");
+            if(dkSky&&dkSky[0]=='1'&&!dkSky[1]&&std::string(RSP.romname)=="DONKEY KONG 64")
+                path << "-dk64skyshade2";
+        }
     }
     path << "." << _fileExtension;
 

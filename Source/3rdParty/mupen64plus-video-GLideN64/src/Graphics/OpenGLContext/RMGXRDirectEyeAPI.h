@@ -6,7 +6,7 @@ inline constexpr int RMGXR_MENU_PRESENTATION_START_SCREEN = 4;
 #include "RMGXRMixedReality.h"
 // Plain, versioned ABI. Called synchronously on the GLideN64 render thread.
 // Runtime color textures and host FBOs are borrowed until the frame boundary.
-constexpr std::uint32_t RMGXR_DIRECT_EYE_ABI = 0x01110003U;
+constexpr std::uint32_t RMGXR_DIRECT_EYE_ABI = 0x01110004U;
 struct RMGXRDirectEyeFrame {
     std::uint32_t size = sizeof(RMGXRDirectEyeFrame);
     std::uint32_t version = RMGXR_DIRECT_EYE_ABI;
@@ -28,6 +28,9 @@ struct RMGXRDirectEyeFrame {
     std::uint32_t gameCameraLock=0;
     float manualPlaneDistance=2.5f,manualPlaneWidth=2.f,manualGameUnitsPerMetre=100.f;
     std::uint32_t mixedRealityKeyRgb=rmgxr::mixed_reality::DefaultKeyRgb;
+    // Stable angular resize relative to default 20m wide, 15m high at 20m.
+    // Only used by the exact DK64 rotation-only sky; no eye pose dependence.
+    float backgroundAngularScaleX=1.f,backgroundAngularScaleY=1.f;
 };
 using RMGXRBeginDirectEye = int (*)(void*, RMGXRDirectEyeFrame*);
 using RMGXRSetDirectEyeBridge = int (*)(std::uint32_t, void*, RMGXRBeginDirectEye);

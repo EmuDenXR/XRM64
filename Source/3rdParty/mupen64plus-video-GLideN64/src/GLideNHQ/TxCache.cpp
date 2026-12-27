@@ -627,7 +627,8 @@ bool TxFileStorage::open(bool forRead)
 
 	if (osal_path_existsA(_fullPath.c_str()) != 0) {
 		assert(_storagePos != 0L);
-		_outfile.open(_fullPath, std::ofstream::out | std::ofstream::binary);
+		// Open existing storage without implicit truncation.
+		_outfile.open(_fullPath, std::ofstream::out | std::ofstream::binary | std::ofstream::in);
 		DBG_INFO(80, wst("file:%s %s\n"), _fullPath.c_str(), _outfile.good() ? "opened for write" : "failed to open");
 		return _outfile.good();
 	}

@@ -1,3 +1,4 @@
+#include "NativeSkySurround.inl"
 #include "RMGXRHudInterleave.h"
 #include "RMGXRBackdropScreen.h"
 #include "RMGXRTelephotoFit.h"
@@ -31,17 +32,38 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
  const GLint enabled=location(::rmgxr::uniform_locations::Slot::DirectProjectionEnabled),matrix=location(::rmgxr::uniform_locations::Slot::DirectClipFromPlane),mapping=location(::rmgxr::uniform_locations::Slot::DirectSourceToNdc);
  if(enabled<0||matrix<0||mapping<0){::rmgxr::inspector::RouteReason(::rmgxr::inspector::Reason::BackgroundShaderUnavailable);original();return;}
  if(!EnsureTargets()||!gNativeCamera||!gExternalTargets){::rmgxr::inspector::RouteReason(::rmgxr::inspector::Reason::TargetsUnavailable);original();return;}
- const bool controlled=::rmgxr::backdrop_screen::current.enabled&&authoredRaster&&!cpuPresentation&&
+ // Opaque sky meshes use the angular game-world view, separate from the
+ // positioned room screen. Use the preceding known perspective lens and the
+ // same native-world eye basis. The existing shader's zero-disparity source
+ // aperture clips in source coordinates, never a screen-aligned eye AABB.
+ const bool surround=descriptor&&descriptor->surround&&gMixedRealityMode==0&&!cpuPresentation&&
+    !sourceImageBackground&&!sky&&!::rmgxr::manual_draw::current.active&&!overlay::gSharedPhase.world&&SkySurroundEnabled();
+ const bool angularRequested=descriptor&&(descriptor->dk64World||surround);
+ const GLint angularWindow=angularRequested?location(::rmgxr::uniform_locations::Slot::StereoWindow):-1;
+ const GLint angularScissor=angularRequested?location(::rmgxr::uniform_locations::Slot::StereoWindowScissor):-1;
+ std::array<camera::Matrix,2> angularTransforms{};camera::Matrix angularLens{};
+ const bool angularMode=gMixedRealityMode!=2&&!cpuPresentation&&!sourceImageBackground&&!::rmgxr::manual_draw::current.active;
+ const bool angularShader=angularWindow>=0&&angularScissor>=0;
+ const bool angularLensReady=angularRequested&&gSharedLens.Get(SharedRomKey(),angularLens);
+ const bool angularRotation=angularLensReady&&backdrop::RotationOnly(angularLens,gNativeClipFromGameView[0],angularTransforms[0])&&
+    backdrop::RotationOnly(angularLens,gNativeClipFromGameView[1],angularTransforms[1]);
+ const bool angularWorld=angularRequested&&angularMode&&angularShader&&angularRotation;
+ if(angularRequested&&descriptor->dk64World){const unsigned mask=1U|(unsigned(angularMode)<<1)|(unsigned(angularShader)<<2)|
+    (unsigned(angularLensReady)<<3)|(unsigned(angularRotation)<<4)|(unsigned(angularWorld)<<5);
+  inspector::RouteSkyTransform(mask,angularWindow,angularScissor,gMixedRealityMode,::rmgxr::backdrop_screen::current.enabled,angularTransforms);}
+
+ if(angularRequested&&!angularWorld){static unsigned notes=0;if(notes++<4)LOG(LOG_MINIMAL,"ANGULAR-SKY: native transform unavailable window=%d scissor=%d mode=%u lens=%u",angularWindow,angularScissor,gMixedRealityMode,unsigned(gSharedLens.valid));}
+ const bool controlled=!angularWorld&&::rmgxr::backdrop_screen::current.enabled&&authoredRaster&&!cpuPresentation&&
      (!descriptor||(!descriptor->active&&!descriptor->cloud))&&!::rmgxr::sparse_sky::dispatch.pixel;
  camera::Matrix rasterLens=inverse;const bool traceFramed=::rmgxr::telephoto::framing.Get(inverse,rasterLens);
  ::rmgxr::telephoto::Plan fit;
  const bool cameraBank=overlay::CameraBackdropActive();
- bool fitted=!cameraBank&&lens&&authoredRaster&&!cpuPresentation&&(!descriptor||(!descriptor->active&&!descriptor->cloud))&&
+ bool fitted=!angularWorld&&!cameraBank&&lens&&authoredRaster&&!cpuPresentation&&(!descriptor||(!descriptor->active&&!descriptor->cloud))&&
      ::rmgxr::telephoto::CameraPlan(inverse,rasterLens,fit);
  camera::Matrix groundPlane;bool onGround=fitted&&::rmgxr::telephoto::ground.Get(inverse,fit,groundPlane,&rasterLens);
  // Normal cutscene lenses use the measured world plane with ZERO camera shift.
  // A missing plane keeps the existing fallback; never substitute fixed focus.
- if(!cameraBank&&!fitted&&lens&&authoredRaster&&!cpuPresentation&&(!descriptor||(!descriptor->active&&!descriptor->cloud))&&
+ if(!angularWorld&&!cameraBank&&!fitted&&lens&&authoredRaster&&!cpuPresentation&&(!descriptor||(!descriptor->active&&!descriptor->cloud))&&
     ::rmgxr::telephoto::SceneSurfaceEnabled()&&::rmgxr::telephoto::PerspectiveSurfaceLens(rasterLens)){
   ::rmgxr::telephoto::Plan scene;scene.focus=1;
   if(::rmgxr::telephoto::ground.Get(inverse,scene,groundPlane,&rasterLens)){fit=scene;fitted=onGround=true;}
@@ -51,7 +73,8 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
  if(::rmgxr::telephoto::TraceEnabled())::rmgxr::telephoto::diagnostics.Backdrop(fitted,onGround,traceFramed,fit,fitted?::rmgxr::telephoto::ground.Reason(inverse,fit,rasterLens):"not-fitted");
  std::array<camera::Matrix,2>transforms{};
  for(unsigned eye=0;eye<2;++eye){
-  if(sky)transforms[eye]=(*sky)[eye];
+  if(angularWorld)transforms[eye]=angularTransforms[eye];
+  else if(sky)transforms[eye]=(*sky)[eye];
   else if(fitted)transforms[eye]=::rmgxr::telephoto::Background(gNativeClipFromGameView[eye],fit);
   else if(controlled)transforms[eye]=::rmgxr::backdrop_screen::current.clip[eye];
   else if(lens){if(!backdrop::RotationOnly(inverse,gNativeClipFromGameView[eye],transforms[eye])){::rmgxr::inspector::RouteReason(::rmgxr::inspector::Reason::BackgroundTransformUnavailable);original();return;}}
@@ -79,6 +102,22 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
   if(lateDepthImage){const auto depth=location(::rmgxr::uniform_locations::Slot::ScreenDepth);if(depth>=0)SetIntegerUniform(program,uniform_locations::Slot::ScreenDepth,1);}
   const auto source=raster_mapping::SourceToNdc(VI.width,VI.height,ndc);
   glUniform4fv(mapping,1,source.data());SetIntegerUniform(program,uniform_locations::Slot::DirectProjectionEnabled,1);
+  std::array<float,4> angularAperture{-1,-1,1,1};
+  if(angularWorld){
+   angularAperture=::rmgxr::stereo_window::Scissor(VI.width,two_d::LogicalHeight(VI.height),
+     {float(gDP.scissor.ulx),float(gDP.scissor.uly),float(gDP.scissor.lrx),float(gDP.scissor.lry)});
+   // Fragment shader also clips to [-1,1]; use the same effective width
+   // for adjacent copies, including letterboxed or overscanned scissors.
+   angularAperture[0]=std::max(-1.f,angularAperture[0]);angularAperture[1]=std::max(-1.f,angularAperture[1]);
+   angularAperture[2]=std::min(1.f,angularAperture[2]);angularAperture[3]=std::min(1.f,angularAperture[3]);
+   const float zeroDisparity[]{0,0,2,0};glUniform4fv(angularWindow,1,zeroDisparity);glUniform4fv(angularScissor,1,angularAperture.data());
+   const auto&controls=::rmgxr::backdrop_screen::current;
+   if(controls.enabled&&descriptor->dk64World)inspector::RouteSkyControls(controls.copies,controls.angularScale);
+   if(surround&&angularAperture[2]>angularAperture[0]&&angularAperture[3]>angularAperture[1])
+    PaintSkySurround(draw,matrix,transforms,angularAperture,controls.enabled?controls.angularScale:std::array<float,2>{1,1},
+                     controls.enabled?controls.copies:0,angularLens,descriptor->horizon);
+   glDisable(GL_SCISSOR_TEST);
+  }
   const GLint edgeFlag=location(::rmgxr::uniform_locations::Slot::BackdropEdges),edgeBounds=glGetUniformLocation(program,"uRMGXRBackdropBounds");
   camera::Matrix identity{};identity[0]=identity[5]=identity[10]=identity[15]=1;
   const auto clip=raster_mapping::ProjectScissor(state.viewport,scissor,source,identity.data(),512,512);
@@ -107,12 +146,12 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
   ::rmgxr::sparse_sky::InstanceScope sparseInstances(sparse?sparseGrid.Instances():1);
   if(sparse){const float grid[]{float(sparseGrid.columns),float(sparseGrid.rows),0,0},mark[]{2*centre[0]/VI.width-1,1-2*centre[1]/VI.height,0,0};glUniform4fv(sparseGridUniform,1,grid);glUniform4fv(sparseLens,1,sparseGrid.lens.data());glUniform4fv(sparseMark,1,mark);glDisable(GL_SCISSOR_TEST);for(unsigned i=5;i<SkyGlState::caps.size();++i)glDisable(SkyGlState::caps[i]);}
   const bool cloudCandidate=band.cloud&&overlay::gSharedPhase.sky&&lens&&fullSource&&cloudFlag>=0&&inverse[0]>0&&inverse[14]<-.00001f;
-  const char*noRepeatFlag=std::getenv("RMG_XR_EXPERIMENTAL_CLOUD_NO_REPEAT");
+  const char*noRepeatFlag=::rmgxr::frame_environment::Get(::rmgxr::frame_environment::Key::CLOUD_NO_REPEAT);
   const bool sourceCloud=cloudCandidate&&noRepeatFlag&&noRepeatFlag[0]=='1';
   const bool cloud=cloudCandidate&&!sourceCloud;
   const float horizontal=cloud?inverse[0]/-inverse[14]:1;
   const unsigned repeats=cloud?unsigned(std::clamp(std::ceil(6.28318530718f/(2*std::atan(horizontal))),4.f,16.f)):1;
-  const char* retainedFlag=std::getenv("RMG_XR_EXPERIMENTAL_STABLE_CLOUDS");
+  const char* retainedFlag=::rmgxr::frame_environment::Get(::rmgxr::frame_environment::Key::STABLE_CLOUDS);
   if(cloud&&band.cloudSprites<=1&&retainedFlag&&retainedFlag[0]=='1'&&CaptureStableCloud(program,draw,ndc,band,inverse)){
    ::rmgxr::inspector::RouteCover(0,::rmgxr::inspector::Cover::StableSkySprite);::rmgxr::inspector::RouteCover(1,::rmgxr::inspector::Cover::StableSkySprite);
    retained=true;
@@ -128,24 +167,30 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
   for(unsigned eye=0;eye<2;++eye){
    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,gEyeFramebuffers[gRenderBank][eye]);glViewport(0,0,kEyeWidth,kEyeHeight);
    std::array<float,4> bounds{};
-   const bool canExtend=lens&&!authoredRaster&&!sourceCloud&&fullSource&&edgeFlag>=0&&edgeBounds>=0;
+   const bool canExtend=!angularWorld&&lens&&!authoredRaster&&!sourceCloud&&fullSource&&edgeFlag>=0&&edgeBounds>=0;
    const bool extendSource=canExtend&&backdrop::CoverBounds(transforms[eye],bounds);
    const bool extendClip=canExtend&&!extendSource&&!cloud&&!gradient&&!sparse&&backdrop::CanExtendClipEdges(transforms[eye]);
    const bool cover=extendSource||extendClip;
    using Cover=::rmgxr::inspector::Cover;
-   ::rmgxr::inspector::RouteCover(eye,sparse?Cover::SparseSphere:cloud?Cover::CylindricalSprites:gradient?Cover::GradientSphere:sourceCloud?Cover::AuthoredRaster:!lens?Cover::RuntimePlane:authoredRaster?Cover::AuthoredRaster:!fullSource?Cover::SourceScissor:
+   ::rmgxr::inspector::RouteCover(eye,angularWorld?(descriptor->dk64World?Cover::Dk64WorldSky:Cover::Extended):sparse?Cover::SparseSphere:cloud?Cover::CylindricalSprites:gradient?Cover::GradientSphere:sourceCloud?Cover::AuthoredRaster:!lens?Cover::RuntimePlane:authoredRaster?Cover::AuthoredRaster:!fullSource?Cover::SourceScissor:
        edgeFlag<0||edgeBounds<0?Cover::ShaderUnavailable:cover?Cover::Extended:Cover::InvalidDomain);
    if(gradientFlag>=0)SetIntegerUniform(program,uniform_locations::Slot::GradientEnabled,gradient?1:0);
    if(gradient)glUniform4fv(gradientRays,3,rays[eye].data());
    if(edgeFlag>=0)SetIntegerUniform(program,uniform_locations::Slot::BackdropEdges,extendClip?2:extendSource?1:0);
    if(extendSource)glUniform4fv(edgeBounds,1,bounds.data());
-   if(cover)glDisable(GL_SCISSOR_TEST);
+   if(angularWorld||cover)glDisable(GL_SCISSOR_TEST);
    else if(!gradient&&!cloud&&!sourceCloud&&!sparse&&state.enabled[3]){const auto box=raster_mapping::ProjectScissor(state.viewport,scissor,source,transforms[eye].data(),kEyeWidth,kEyeHeight);glEnable(GL_SCISSOR_TEST);glScissor(box[0],box[1],box[2],box[3]);}
    glUniform4fv(matrix,4,transforms[eye].data());
    if(sparseFlag>=0)glUniform1i(sparseFlag,sparse?1:0);if(sparse)glUniform4fv(sparseEye,4,gNativeClipFromGameView[eye].data());
    if(cloud){
     SetIntegerUniform(program,uniform_locations::Slot::CloudEnabled,1);glUniform4fv(cloudEye,4,gNativeClipFromGameView[eye].data());
     for(unsigned copy=0;copy<repeats;++copy){const std::array<float,4> wrap{6.28318530718f/repeats,copy*6.28318530718f/repeats,0,0};glUniform4fv(cloudWrap,1,wrap.data());draw();}
+   }else if(angularWorld&&::rmgxr::backdrop_screen::current.enabled&&angularAperture[2]>angularAperture[0]&&angularAperture[3]>angularAperture[1]){
+    const auto& controls=::rmgxr::backdrop_screen::current;
+    for(int copy=-int(controls.copies);copy<=int(controls.copies);++copy){
+     const auto plane=::rmgxr::angular_background::Tile(transforms[eye],controls.angularScale,angularAperture,copy);
+     glUniform4fv(matrix,4,plane.data());draw();
+    }
    }else draw();
    if(eye==0&&::rmgxr::hud_interleave::pixelProbe)::rmgxr::hud_interleave::pixelProbe(3,program,ndc);
   }
@@ -156,6 +201,7 @@ template<class DrawFn>inline void DrawSharedBackdrop(GLint program,DrawFn&&draw,
   if(gradientFlag>=0)SetIntegerUniform(program,uniform_locations::Slot::GradientEnabled,0);
   if(edgeFlag>=0)SetIntegerUniform(program,uniform_locations::Slot::BackdropEdges,0);
   if(lateDepthImage){glDepthFunc(savedDepthFunction);glDepthRangef(savedDepthRange[0],savedDepthRange[1]);}
+  if(angularWorld){const float zero[4]{};glUniform4fv(angularWindow,1,zero);static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"ANGULAR-SKY: native rotation-only world sky, source-space aperture, no room-screen tilt or translation; authored bounds per explicit angular copy");}
   ResetStereoPass(program);glScissor(scissor[0],scissor[1],scissor[2],scissor[3]);if(!retained){++gDirectPairs;gFrameHasDraws=true;}
  }
  static unsigned n=0;if(n++<6||gDirectSerial%600==0)LOG(LOG_MINIMAL,"0.45A SHARED-BACKDROP live tiles directly to eyes; no merge, no depth; lens=%u serial=%llu",unsigned(lens),static_cast<unsigned long long>(gDirectSerial));

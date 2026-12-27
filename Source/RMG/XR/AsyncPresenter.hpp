@@ -81,7 +81,7 @@ private:
     void Order(GLsync& value){
         if(value){waitSync(value,0,GL_TIMEOUT_IGNORED);Discard(value);}
     }
-    bool Upload(const Destination& d,GLuint texture) {
+    bool Upload(const Destination& d,GLuint texture,GLsync* consumed) {
         if(!texture||!d.chain||!d.images){Fail(11);return false;}
         XrSwapchainImageAcquireInfo a{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         uint32_t index=0;
@@ -103,6 +103,9 @@ private:
             copyImage(texture,GL_TEXTURE_2D,0,0,0,0,d.images->at(index).image,
                       GL_TEXTURE_2D,0,0,0,0,d.width,d.height,1);
             valid=error()==GL_NO_ERROR;
+            // The last plane copy is our final read of this slot. Submit
+            // the reuse fence with the flush already needed before release.
+            if(consumed)*consumed=fence(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
             flush();
         }
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -119,11 +122,15 @@ private:
         for(unsigned i=0;i<8 && error()!=GL_NO_ERROR;++i){}
         Order(slot.ready);
         bool ok=true;
-        for(unsigned eye=0;eye<Views(p)&&ok;++eye)
-            ok=Upload(plane.dest[eye],slot.texture[eye]);
-        slot.consumed=fence(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+        const auto views=Views(p);
+        for(unsigned eye=0;eye<views&&ok;++eye)
+            ok=Upload(plane.dest[eye],slot.texture[eye],eye+1==views?&slot.consumed:nullptr);
+        if(!ok&&!slot.consumed){
+            // An acquire/wait failure may leave only the first eye in flight.
+            slot.consumed=fence(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+            flush();
+        }
         if(!slot.consumed){finish();Fail(14);return false;}
-        flush();
         if(ok)plane.displayed=ref.serial;
         return ok;
     }

@@ -28,4 +28,57 @@ class FamilyReport(unittest.TestCase):
         with self.assertRaises(ValueError):m.summarize([trace({})+'\n{"draw":1}'])
     def test_size_bound(self):
         with self.assertRaises(ValueError):m.summarize([" "*(m.LIMIT+1)])
+
+def model_trace(frame, models, truncated=False):
+    draws = [dict(schema="rmgxr-inspector-2", frame=frame)]
+    for index, (position, material, n) in enumerate(models):
+        draws.append(dict(draw=index, primitive="triangles", forced_combined=False,
+                          material=material, modelview=[1,0,0,0,0,1,0,0,0,0,1,0,position,2,3,1],
+                          triangle_evidence=dict(supported=True, nonfinite=0, references=n),
+                          shader_family=dict(schema=1, id="sf1-123", kind="native-layer",
+                                             target="main-sized-color", source="texture",
+                                             position="clip", routing_authority=False)))
+    draws.append(dict(end=True, truncated=truncated, dropped=0))
+    return "\n".join(map(json.dumps, draws))
+
+
+class VariableModels(unittest.TestCase):
+    def test_motion_and_material_changes(self):
+        a = model_trace(1, [(12, "a", 6), (12, "b", 12), (18, "a", 6), (18, "b", 12)])
+        b = model_trace(2, [(17, "x", 12), (17, "y", 6)])
+        c = model_trace(3, [(23, "a", 9)])
+        d = model_trace(4, [(13, "a", 6)], truncated=True)
+        e = model_trace(5, [])
+        groups = m.summarize([a,b,c,d,e])["model_groups"]["groups"]
+        self.assertEqual(len(groups), 2)
+        original = next(g for g in groups if g["multiple_transforms"])
+        self.assertEqual(original["transforms_by_capture"], [2,1,0,None,None])
+        self.assertEqual(original["material_combinations"], 2)
+        self.assertTrue(original["count_changed"])
+        self.assertFalse(original["routing_authority"])
+        self.assertEqual(m.summarize([b])["model_groups"]["groups"][0]["id"], original["id"])
+
+    def test_unsafe_or_partial_data_do_not_imply_absence(self):
+        a = model_trace(1, [(12, "a", 6)])
+        for key in ("forced_combined", "modelview", "primitive", "triangle_evidence"):
+            rows = list(map(json.loads, a.splitlines()))
+            rows[1].pop(key)
+            altered = "\n".join(map(json.dumps, rows))
+            groups = m.summarize([a,altered])["model_groups"]["groups"]
+            self.assertEqual(groups[0]["transforms_by_capture"], [1,None])
+            self.assertFalse(groups[0]["count_changed"])
+
+    def test_changing_submesh_keeps_distinct_topologies(self):
+        def two_families(count):
+            rows = list(map(json.loads, model_trace(1, [(12, "a", 6), (12, "b", count)]).splitlines()))
+            rows[2]["shader_family"]["id"] = "sf1-888"
+            return "\n".join(map(json.dumps, rows))
+        models = m.summarize([two_families(12),two_families(24)])["model_groups"]
+        self.assertEqual(len(models["groups"]), 2)
+        self.assertEqual(len(models["shader_combinations"]), 1)
+        self.assertEqual(models["shader_combinations"][0]["transforms_by_capture"], [1,1])
+
+
+
+
 if __name__ == "__main__":unittest.main()

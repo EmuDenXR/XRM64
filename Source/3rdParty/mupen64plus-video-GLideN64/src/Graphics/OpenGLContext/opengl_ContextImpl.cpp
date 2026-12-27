@@ -413,6 +413,8 @@ void ContextImpl::deleteTexture(graphics::ObjectHandle _name)
 	u32 glName(_name);
 	glDeleteTextures(1, &glName);
 	m_init2DTexture->reset(_name);
+	// GL may recycle a deleted name; never suppress the next bind of it.
+	m_cachedFunctions->getCachedBindTexture()->invalidate(_name);
 
 	m_cachedFunctions->getTexParams()->erase(u32(_name));
 }

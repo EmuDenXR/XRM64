@@ -1,9 +1,24 @@
 #include "../../Source/RMG-Core/VRFixes.hpp"
+#include "../../Source/RMG-Core/VRSettings.hpp"
 #include <cassert>
 #include <iostream>
 #include <map>
 using namespace RMGVRFixes;
 static std::string env(const char* name){const char* p=std::getenv(name);return p?p:"<absent>";}
+static int backend=2, gameMode=2;
+static bool independent=true;
+static const char* const dk64="9EC41ABF2519FC386CADD0731F6E868C";
+bool CoreHasRomOpen(){return true;}
+bool CoreGetCurrentRomSettings(CoreRomSettings& rom){rom.MD5=dk64;return true;}
+bool CoreSettingsGetBoolValue(SettingsID id,std::string profile){
+    assert(id==SettingsID::GUI_XR_UseGameProfile && profile==RMGVRSettings::ProfileSection(dk64));
+    return independent;
+}
+int CoreSettingsGetIntValue(SettingsID id){assert(id==SettingsID::GUI_XR_Mode);return backend;}
+int CoreSettingsGetIntValue(SettingsID id,std::string profile){
+    assert(id==SettingsID::GUI_XR_Mode && profile==RMGVRSettings::ProfileSection(dk64));
+    return gameMode;
+}
 int main(){
     std::map<SettingsID,bool> values{{SettingsID::GUI_XR_FixWorldVisibility,true},
         {SettingsID::GUI_XR_FixGameCameraZoom,true},{SettingsID::GUI_XR_FixSkySectors,false},{SettingsID::GUI_XR_FixSkyHorizontal,true}};
@@ -14,6 +29,7 @@ int main(){
     _putenv_s("RMG_XR_CONKER_SKY_HORIZONTAL","1");
     _putenv_s("RMG_XR_GAME_VISIBILITY_FIXES","0");
     _putenv_s("RMG_XR_BANJO_WORLD_CULL","inherited");
+    _putenv_s("RMG_XR_DK64_WORLD_VISIBILITY","parent");
     std::array<std::string,Fixes.size()+1> original{};
     for(unsigned i=0;i<Fixes.size();++i)original[i]=env(Fixes[i].environment);
     original.back()=env("RMG_XR_GAME_VISIBILITY_FIXES");
@@ -29,6 +45,38 @@ int main(){
         assert(env(Fixes[4].environment)=="1");
         for(unsigned i=0;i<4;++i)assert(env(Fixes[i].environment)=="0");}
     {Session game("B8085C2EDB1C6D23E52ED8C06D92B4F8",false,read);assert(env(Fixes[5].environment)=="1");}
+    // VR fixes are stored separately from an independent placement profile.
+    const char* const dkFlag="RMG_XR_DK64_WORLD_VISIBILITY";
+    values[SettingsID::GUI_XR_FixDK64Visibility]=false;
+    auto check=[&](bool network,const char* expected){
+        {
+            Session game(dk64,!RMGVRSettings::GameFixesAtLaunch(network),read);
+            assert(env(dkFlag)==expected);
+        }
+        assert(env(dkFlag)=="parent");
+    };
+    check(false,"0");
+    values[SettingsID::GUI_XR_FixDK64Visibility]=true;
+    values[SettingsID::GUI_XR_FixDK64NoBudget]=false;
+    check(false,"1");check(true,"0");
+    values[SettingsID::GUI_XR_FixDK64NoBudget]=true;
+    check(false,"2");check(true,"0");
+    backend=7;check(false,"0"); // standalone despite a saved Native profile
+    backend=2;gameMode=0;check(false,"0");
+    independent=false;check(false,"2");
+    values[SettingsID::GUI_XR_FixDK64Visibility]=false;
+    check(false,"0");
+    values[SettingsID::GUI_XR_FixDK64Visibility]=true;
+    values[SettingsID::GUI_XR_FixDK64NoBudget]=false;
+    check(false,"1");
+    backend=0;check(false,"0");
+    backend=1;check(false,"0");
+    backend=2;gameMode=2;independent=true;
+    for(const char* md5:{"9EC41ABF2519FC386CADD0731F6E8680","D33E4254336383A17FF4728360562ADA","E03B088B6AC9E0080440EFED07C1E40F"}){
+        Session game(md5,false,read);
+        for(const auto& f:Fixes)assert(env(f.environment)=="0");
+        assert(env("RMG_XR_GAME_VISIBILITY_FIXES")=="1");
+    }
     values[SettingsID::GUI_XR_FixGameCameraZoom]=false;
     {Session game("B8085C2EDB1C6D23E52ED8C06D92B4F8",false,read);assert(env(Fixes[5].environment)=="0");}
     values[SettingsID::GUI_XR_FixGameCameraZoom]=true;

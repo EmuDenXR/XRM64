@@ -83,7 +83,7 @@ TriangleClassification ClassifyTriangles(const Params&p,bool lle,PresentedBitmap
         ScrollingRasterBackdrop(p,p.rmgxrScreenSpace,lle);
     out.sharedBackdrop=!out.rasterWorld&&!out.screenBgUi&&(out.sourceImageBackground||out.modifiedBackdrop||SharedBackdropTriangles(p));
     out.gradientBand=GradientBackdrop(p,out.sharedBackdrop);
-    if(!out.gradientBand.active)out.gradientBand=SkySprite(p,out.sharedBackdrop);
+    if(!out.gradientBand.active&&!out.gradientBand.dk64World&&!out.gradientBand.surround)out.gradientBand=SkySprite(p,out.sharedBackdrop);
     out.rasterBackground=out.sharedBackdrop;
     // First matching HUD family wins; later stateful predicates stay unevaluated.
     out.hudDraw=!out.rasterWorld&&!out.sharedBackdrop&&(MatchTriangleFamily(out.screenBgUi,TriangleFamily::ScreenImageUi,out.family)||
@@ -94,7 +94,7 @@ TriangleClassification ClassifyTriangles(const Params&p,bool lle,PresentedBitmap
         MatchTriangleFamily(ClampedNearModelUI(p,lle),TriangleFamily::ClampedModelUi,out.family)||
         MatchTriangleFamily(PresentationIconUI(p,lle),TriangleFamily::PresentationIconUi,out.family)||
         MatchTriangleFamily(ReliefPanelUI(p,lle),TriangleFamily::ReliefPanelUi,out.family)||
-        MatchTriangleFamily(HudTriangles(p,lle),TriangleFamily::HudTriangles,out.family)||
+        MatchTriangleFamily((!p.rmgxrScreenSpace&&DK64CounterUI(p,lle))||HudTriangles(p,lle),TriangleFamily::HudTriangles,out.family)||
         MatchTriangleFamily(ModifiedRasterUI(p,p.rmgxrScreenSpace,lle),TriangleFamily::ModifiedRasterUi,out.family)||
         MatchTriangleFamily(ModifiedXYQuadUI(p,p.rmgxrScreenSpace,lle),TriangleFamily::ModifiedQuadUi,out.family)||
         MatchTriangleFamily(PretransformedQuadUI(p,p.rmgxrScreenSpace,lle),TriangleFamily::PretransformedUi,out.family)||

@@ -119,6 +119,31 @@ struct HunterControlDialogTest {
    auto*files=window.findChild<QComboBox*>("hunterProfileFiles");
    require(files->isEnabled()&&files->findData(paper)>=0&&files->findData(other)>=0,"global browser lost its game list");
   }
+  {
+   // In a portable build the plugin publishes a relative path, even before
+   // a game has saved a first rule. The local picker uses an absolute path.
+   const auto oldDir=profileDirectory; const auto cwd=QDir::currentPath();
+   const auto oldCount=count; count=8; ++generation;
+   require(QDir::setCurrent(QString::fromStdString(oldDir)),"portable cwd");
+   profileDirectory="Data"; activeGame="DONKEY_KONG_64";
+   const QString rel="Data/RMG-XR/HunterProfiles/DONKEY_KONG_64.rmgxr-hunter.csv";
+   const auto dk=QDir::current().absoluteFilePath(rel);
+   {
+    HunterControlDialog window(nullptr,true);wire(window);
+    window.setGameScope("DONKEY KONG 64      ",true);window.resize(1050,780);
+    window.show();QApplication::processEvents();
+    auto* editor=window.profileEditor;
+    window.grab().save(QDir(cwd).absoluteFilePath("Tests/XR/results/hunter-dk64-portable.png"));
+    require(window.tabs->isTabEnabled(0)&&window.tabs->currentIndex()==0&&editor->editingActiveGame(),"portable live DK64 unavailable");
+    require(window.refreshTimer.isActive()&&window.tableWidget->rowCount()>0,"no live DK64 draws");
+    auto*files=editor->findChild<QComboBox*>("hunterProfileFiles");
+    require(files->count()==1&&files->currentData().toString()==dk&&!QFileInfo::exists(dk),"new game path");
+    require(editor->acceptsProfile(dk)&&editor->acceptsProfile("./"+rel)&&!editor->acceptsProfile(QString()),"portable paths");
+    profileDirectory="DifferentData";window.refreshFromPlugin();
+    require(!window.tabs->isTabEnabled(0)&&!window.refreshTimer.isActive()&&!window.requestSourceCapture(1),"different profile root attached");
+   }
+   require(QDir::setCurrent(cwd),"restore cwd");profileDirectory=oldDir;count=oldCount;
+  }
   activeGame=oldGame;
   std::cout<<"Scoped profiles PASS: saved, empty, unknown, reload, isolated save, live transition and global list.\n";
  }

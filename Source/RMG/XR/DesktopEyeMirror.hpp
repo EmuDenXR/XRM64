@@ -15,7 +15,7 @@ inline Rect Fit(Rect box,int width,int height){
 }
 // Copies are owned by the application. No released OpenXR image is sampled.
 class DesktopEyes {
- struct Image {GLuint texture=0,fbo=0;int w=0,h=0;bool valid=false;};
+ struct Image {GLuint texture=0,fbo=0;int w=0,h=0;GLenum filter=0;bool valid=false;};
  std::array<Image,2> eyes{};Image hud;int aspectWidth=1,aspectHeight=1;
  GLuint program=0,vao=0;GLint clipLocation=-1,opaqueLocation=-1,keyLocation=-1;
  bool keyedWorld=false;
@@ -46,12 +46,29 @@ private:
   const float scale=std::min(1.f,float(std::clamp(limit,256,2048))/std::max(width,height));
   const int w=std::max(1,int(width*scale)),h=std::max(1,int(height*scale));
   if(!out.fbo)g->glGenFramebuffers(1,&out.fbo);if(!out.texture)g->glGenTextures(1,&out.texture);if(!out.fbo||!out.texture)return false;
-  g->glBindTexture(GL_TEXTURE_2D,out.texture);
-  if(out.w!=w||out.h!=h){g->glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);out.w=w;out.h=h;}
+  // Only this mirror owns these textures and FBOs. Retain their parameters
+  // and attachments across draws. MR key filtering may change without a resize.
   const GLenum filter=keyed?GL_NEAREST:GL_LINEAR;
-  g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,filter);g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,filter);g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-  g->glBindFramebuffer(GL_DRAW_FRAMEBUFFER,out.fbo);g->glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,out.texture,0);
-  if(g->glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return false;
+  const bool resize=out.w!=w||out.h!=h;
+  g->glBindFramebuffer(GL_DRAW_FRAMEBUFFER,out.fbo);
+  if(resize||out.filter!=filter){
+   g->glBindTexture(GL_TEXTURE_2D,out.texture);
+   if(!out.filter){
+    g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+   }
+   if(out.filter!=filter){
+    g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,filter);
+    g->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,filter);
+    out.filter=filter;
+   }
+   if(resize){
+    g->glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    g->glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,out.texture,0);
+    if(g->glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){out.w=out.h=0;return false;}
+    out.w=w;out.h=h;
+   }
+  }
   g->glBindFramebuffer(GL_READ_FRAMEBUFFER,source);g->glBlitFramebuffer(0,0,width,height,0,0,w,h,GL_COLOR_BUFFER_BIT,filter);out.valid=true;return true;
  }
  bool Shader(QOpenGLExtraFunctions*g){
@@ -70,10 +87,18 @@ public:
  void ClearWorld(){for(auto&i:eyes)i.valid=false;}
  void ClearHud(){hud.valid=false;}
  void Invalidate(){for(auto&i:eyes)i.valid=false;hud.valid=false;}
- bool Capture(QOpenGLExtraFunctions*g,bool world,const std::array<GLuint,2>&source,int width,int height,bool hudFresh,GLuint hudSource,int hudWidth,int hudHeight,bool menuOnly,int limit,bool keyed=false,std::array<float,4> key={1,0,1,1}){
+ bool Capture(QOpenGLExtraFunctions*g,bool world,const std::array<GLuint,2>&source,int width,int height,bool hudFresh,GLuint hudSource,int hudWidth,int hudHeight,bool menuOnly,int limit,bool keyed=false,std::array<float,4> key={1,0,1,1},int mirrorMode=3){
   State state(g);menu=menuOnly;if(width>0&&height>0){aspectWidth=width;aspectHeight=height;}
   if(menuOnly)for(auto&i:eyes)i.valid=false;
-  if(world){bool ok=true;for(unsigned e=0;e<2;++e)ok=Copy(g,eyes[e],source[e],width,height,limit,keyed)&&ok;if(!ok){Invalidate();return false;}keyedWorld=keyed;worldKey=key;if(!hudFresh)hud.valid=false;}
+  if(world){
+   // A single-eye desktop mirror never samples its other eye. Never
+   // advertise pixels from an older pair after a live mode switch.
+   for(unsigned e=0;e<2;++e){
+    if((mirrorMode==1&&e==1)||(mirrorMode==2&&e==0)){eyes[e].valid=false;continue;}
+    if(!Copy(g,eyes[e],source[e],width,height,limit,keyed)){Invalidate();return false;}
+   }
+   keyedWorld=keyed;worldKey=key;if(!hudFresh)hud.valid=false;
+  }
   if(hudFresh&&!Copy(g,hud,hudSource,hudWidth,hudHeight,limit))return false;
   return world||hudFresh;
  }
@@ -87,7 +112,10 @@ private:
  }
 public:
  bool Present(QOpenGLExtraFunctions*g,int mode,GLuint destination,Rect box,bool halfSbs=false,float imageScale=1.f){
-  if(mode<1||mode>3||box.w<1||box.h<1||(!eyes[0].valid&&!hud.valid))return false;
+  if(mode<1||mode>3||box.w<1||box.h<1||(!eyes[0].valid&&!eyes[1].valid&&!hud.valid))return false;
+  // A held source VI may straddle a live toggle. Keep the last complete
+  // mono snapshot until a newly captured pair can supply both SBS halves.
+  if(!menu&&eyes[0].valid!=eyes[1].valid)mode=eyes[0].valid?1:2;
   State state(g);g->glBindFramebuffer(GL_DRAW_FRAMEBUFFER,destination);g->glEnable(GL_SCISSOR_TEST);g->glScissor(box.x,box.y,box.w,box.h);g->glClearColor(0,0,0,1);g->glClear(GL_COLOR_BUFFER_BIT);g->glDisable(GL_SCISSOR_TEST);
   for(unsigned n=0;n<(mode==3?2u:1u);++n){const unsigned e=mode==2?1:n;Rect cell=box;if(mode==3){cell.w=box.w/2;cell.x+=n*cell.w;}
    Rect target=Fit(cell,aspectWidth,aspectHeight);

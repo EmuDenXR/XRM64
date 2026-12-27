@@ -46,7 +46,16 @@ inline std::string RouteJson(const RouteOutcome& result){
            <<",\"serial\":"<<camera.serial<<",\"color_address\":"<<camera.color<<",\"clip_from_source_clip\":";
         Array(out,camera.matrix.data(),16);out<<'}';
     }
-    out<<"],\"gpu_pixel_visibility\":null,\"openxr_submission\":null}";
+    out<<"]";
+    if(result.dk64Sky){const auto&a=*result.dk64Sky;
+        out<<",\"dk64_sky_audit\":{\"raw_mux\":\""<<std::hex<<a.rawMux<<"\",\"program_key\":\""<<a.programKey
+           <<"\",\"rom\":\""<<a.rom<<"\""<<std::dec<<",\"refs\":"<<a.refs<<",\"classification_mask\":"<<a.classification
+           <<",\"transform_mask\":"<<a.transform<<",\"window_location\":"<<a.window<<",\"scissor_location\":"<<a.scissor
+           <<",\"mode\":"<<a.mode<<",\"custom_background\":"<<(a.custom?"true":"false")<<",\"copies_per_side\":"<<a.copies
+           <<",\"angular_scale\":";Array(out,a.angularScale.data(),2);out<<",\"angular_matrices\":[";
+        for(unsigned eye=0;eye<2;++eye){if(eye)out<<',';Array(out,a.matrices[eye].data(),16);}out<<"]}";
+    }
+    out<<",\"gpu_pixel_visibility\":null,\"openxr_submission\":null}";
     return out.str();
 }
 // One requested frame only. Ordered JSONL, stable numbers, no timestamps,

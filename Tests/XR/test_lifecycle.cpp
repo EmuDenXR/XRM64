@@ -9,6 +9,7 @@
 #include <GL/glcorearb.h>
 #include <openxr/openxr.h>
 #include "RMGXRDirectEyeAPI.h"
+#include "RMGXRAngularBackground.h"
 #include "RMGXRSourceSurround.h"
 #include <array>
 #include "NativeCameraProjection.hpp"
@@ -472,11 +473,11 @@ int main() {
     _putenv_s("RMG_XR_PIPELINED_WAIT","");
     {
  _putenv_s("RMG_XR_NATIVE_CAMERA","1");Impl x;setup(x);g_liveBackgroundEnabled=1;g_liveBackgroundPlacement=1;g_liveBackgroundWidth=2;g_liveBackgroundHeight=1.5f;g_liveBackgroundCopies=4;g_liveBackgroundParallax=1;g_liveBackgroundDistance=2.5f;
- RMGXRDirectEyeFrame a;assert(x.BeginDirectFrame(&a)&&a.backgroundScreen);serial=a.serial;pairs=7;
+ RMGXRDirectEyeFrame a;assert(x.BeginDirectFrame(&a)&&a.backgroundScreen);assert(std::abs(a.backgroundAngularScaleX-.8f)<.0001f&&std::abs(a.backgroundAngularScaleY-.8f)<.0001f);serial=a.serial;pairs=7;
  const float size=a.clipFromBackground[0][0],height=a.clipFromBackground[0][5],depth=a.clipFromBackground[0][15];
- g_liveBackgroundWidth=4;g_liveBackgroundHeight=4.5f;g_liveBackgroundCopies=2;g_liveBackgroundParallax=.5f;g_liveBackgroundDistance=5;RMGXRDirectEyeFrame b;assert(x.BeginDirectFrame(&b)&&b.serial==a.serial&&b.backgroundCopies==4&&b.backgroundParallax==1);
+ g_liveBackgroundWidth=4;g_liveBackgroundHeight=4.5f;g_liveBackgroundCopies=2;g_liveBackgroundParallax=.5f;g_liveBackgroundDistance=5;RMGXRDirectEyeFrame b;assert(x.BeginDirectFrame(&b)&&b.serial==a.serial&&b.backgroundCopies==4&&b.backgroundParallax==1&&b.backgroundAngularScaleX==a.backgroundAngularScaleX&&b.backgroundAngularScaleY==a.backgroundAngularScaleY);
  for(unsigned e=0;e<2;++e)for(unsigned j=0;j<16;++j)assert(a.clipFromBackground[e][j]==b.clipFromBackground[e][j]);
- assert(x.EndDirectFrame(true));assert(x.BeginDirectFrame(&b)&&b.backgroundScreen&&b.backgroundCopies==2&&b.backgroundParallax==.5f&&std::abs(b.clipFromBackground[0][0]-2*size)<.001f&&std::abs(b.clipFromBackground[0][15]-2*depth)<.001f&&std::abs(b.clipFromBackground[0][5]-3*height)<.001f);
+ assert(x.EndDirectFrame(true));assert(x.BeginDirectFrame(&b)&&b.backgroundScreen&&b.backgroundCopies==2&&b.backgroundParallax==.5f&&std::abs(b.clipFromBackground[0][0]-2*size)<.001f&&std::abs(b.clipFromBackground[0][15]-2*depth)<.001f&&std::abs(b.clipFromBackground[0][5]-3*height)<.001f&&std::abs(b.backgroundAngularScaleX-.8f)<.0001f&&std::abs(b.backgroundAngularScaleY-1.2f)<.0001f);
  serial=b.serial;pairs=7;assert(x.EndDirectFrame(true));
  // Head-locked matrices cancel head translation; fixed-room placement does not.
  g_liveBackgroundPlacement=0;assert(x.BeginDirectFrame(&a));serial=a.serial;pairs=7;assert(x.EndDirectFrame(true));

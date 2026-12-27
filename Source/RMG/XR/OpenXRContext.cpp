@@ -22,6 +22,7 @@
 #include "FrameCadence.hpp"
 #include "IdleSubmission.hpp"
 #include "3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRDirectEyeAPI.h"
+#include "3rdParty/mupen64plus-video-GLideN64/src/RMGXRAngularBackground.h"
 #include "3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRSourceSurround.h"
 #include "3rdParty/mupen64plus-video-GLideN64/src/RMGXRHunterAPI.h"
 

@@ -253,6 +253,21 @@ uniform vec4 uRMGXRGradientColors[2];
             if(insert<source.size())source.insert(insert,declaration);
         }
     }
+    // The exact untextured DK64 angular backdrop uses the source's SHADE
+    // field, projected into each eye. Screen-space noperspective shade is
+    // invalid after eye projection (especially when a vertex crosses W=0).
+    // Mode 2 is the DK64 route's explicit zero-disparity aperture marker;
+    // ordinary stereo-window mode 1 and flat mode 0 stay unchanged.
+    // Keep this independent of the nativeShade fallback, as both fragment
+    // variants already declare the smooth source color.
+    if(gradientAllowed&&source.find("vShadeColor;")!=std::string::npos){
+        const auto dkShade=source.find("lowp vec4 shadeColor =");
+        if(dkShade!=std::string::npos){
+            const auto end=source.find(';',dkShade);
+            if(end!=std::string::npos)
+                source.insert(end+1,"\n if(uRMGXRStereoWindow.z == 2.0) shadeColor=clamp(vShadeColor,0.0,1.0);\n");
+        }
+    }
     const auto maskMain=source.find("void main(");
     if(maskMain!=std::string::npos){const auto brace=source.find('{',maskMain);if(brace!=std::string::npos){source.insert(brace+1,source_depth_mask::Test);source.insert(maskMain,source_depth_mask::Declarations);}}
     const auto windowMain=source.find("void main(");

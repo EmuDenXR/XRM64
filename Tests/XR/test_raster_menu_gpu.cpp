@@ -112,6 +112,8 @@ uint64_t SharedRomKey(){return 0;}
 #define glBlendFuncSeparate gpu->glBlendFuncSeparate
 #define glBlendEquationSeparate gpu->glBlendEquationSeparate
 #include "NativeStableClouds.inl"
+namespace inspector=rmgxr::inspector;
+#include "RMGXRStereoWindow.h"
 #include "NativeSharedBackdrop.inl"
 #undef glBlendFuncSeparate
 #undef glBlendEquationSeparate
@@ -423,7 +425,12 @@ int main(int argc,char**argv){
   const auto fragment=rmgxr::DirectProjectionFragment("#version 330 core\nout vec4 fragColor;void main(){fragColor=vec4(.1,.2,.3,1);}",true);
   assert(gradientProgram.addShaderFromSourceCode(QOpenGLShader::Vertex,vertex.c_str()));assert(gradientProgram.addShaderFromSourceCode(QOpenGLShader::Fragment,fragment.c_str()));assert(gradientProgram.link()&&gradientProgram.bind());
   struct GradientVertex{float x,y,z=0,w=1,r=0,g=0,b=0,a=1;unsigned modify=0;};
-  struct GradientParams{GradientVertex*vertices;unsigned verticesCount=6;void*elements=nullptr;unsigned elementsCount=0,elementsType=0;};
+  struct GradientCombiner{
+   bool usesTexture()const{return false;}
+   const GradientCombiner&getKey()const{return *this;}
+   std::uint64_t getMux()const{return 0;}
+  };
+  struct GradientParams{GradientVertex*vertices;unsigned verticesCount=6;void*elements=nullptr;unsigned elementsCount=0,elementsType=0;GradientCombiner*combiner=nullptr;};
   const float horizon=.216369628f;unsigned sourceCalls=0,eyeCalls=0;bool rawRaster=false;
   camera::Matrix inverse{};assert(camera::InversePerspective(sourceLens.data(),inverse));gSharedLens.Observe(0,inverse);
   std::fill(projection,projection+16,0);projection[0]=.00624084473f;projection[5]=.00833129883f;projection[10]=-.399993896f;projection[12]=projection[13]=projection[14]=-1;projection[15]=1;

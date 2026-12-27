@@ -25,6 +25,23 @@ int main(int argc,char**argv){
  resetState();assert(mirror.Present(g,3,output.fbo,{0,0,256,128}));restored();pixel(8,64,255,0,0);pixel(136,64,0,0,255);pixel(64,64,0,255,0);pixel(192,64,0,255,0);
  resetState();assert(mirror.Present(g,1,output.fbo,{0,0,256,128}));restored();pixel(68,64,255,0,0);pixel(128,64,0,255,0);pixel(1,64,0,0,0);
  resetState();assert(mirror.Present(g,2,output.fbo,{0,0,256,128}));restored();pixel(68,64,0,0,255);pixel(128,64,0,255,0);
+ // Request a single-eye mirror with an incomplete, unused source. Even
+ // after an SBS capture the unused eye must not be read or kept as current.
+ const auto bad=make(64,64);
+ g->glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+ assert(g->glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE);
+ clear(left,1,0);clear(right,0,1);
+ resetState();assert(mirror.Capture(g,true,{left.fbo,bad.fbo},64,64,false,0,0,0,false,256,false,{},1));restored();
+ assert(!g->glGetError());
+ assert(mirror.Present(g,3,output.fbo,{0,0,256,128}));restored();pixel(1,64,0,0,0);pixel(68,64,255,0,0);pixel(180,64,255,0,0);
+ resetState();assert(mirror.Capture(g,true,{bad.fbo,right.fbo},64,64,false,0,0,0,false,256,false,{},2));restored();
+ assert(!g->glGetError());
+ assert(mirror.Present(g,2,output.fbo,{0,0,256,128}));restored();pixel(68,64,0,0,255);
+ g->glDeleteFramebuffers(1,&bad.fbo);g->glDeleteTextures(1,&bad.texture);
+ // Resume full SBS and restore the HUD for the held-frame tests below.
+ clear(hud,0,0,0);g->glEnable(GL_SCISSOR_TEST);g->glScissor(16,16,32,32);g->glClearColor(0,1,0,1);g->glClear(GL_COLOR_BUFFER_BIT);
+ resetState();assert(mirror.Capture(g,true,{left.fbo,right.fbo},64,64,true,hud.fbo,64,64,false,256));restored();
+ assert(mirror.Present(g,3,output.fbo,{0,0,256,128}));restored();pixel(8,64,255,0,0);pixel(136,64,0,0,255);pixel(64,64,0,255,0);pixel(192,64,0,255,0);
  // The original flat renderer dirties the PC backbuffer on every VI,
  // including VIs where no fresh headset image is submitted. Reusing the
  // completed snapshot must cover it consistently without recapturing.

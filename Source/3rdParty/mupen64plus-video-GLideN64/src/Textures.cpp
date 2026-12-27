@@ -977,7 +977,8 @@ bool TextureCache::_loadHiresBackground(CachedTexture *_pTexture, u64 & _ricecrc
 {
 	const bool dumping = config.textureFilter.txDump ||
         (m_toggleDumpTex && config.hotkeys.enabledKeys[Config::HotKey::hkTexDump] != 0);
-    if (!TFH.isInited() || (!TFH.hasHiresTextures() && !dumping))
+    if (!TFH.isInited() ||
+        ((config.textureFilter.txHiresEnable == 0 || !TFH.hasHiresTextures()) && !dumping))
         return false;
 
 	u8 * addr = (u8*)(RDRAM + gSP.bgImage.address);
@@ -1002,7 +1003,8 @@ bool TextureCache::_loadHiresBackground(CachedTexture *_pTexture, u64 & _ricecrc
 						tile_height, gSP.bgImage.size, bpl, paladdr);
 	GHQTexInfo ghqTexInfo;
 	// TODO: fix problem with zero texture dimensions on GLideNHQ side.
-	if (txfilter_hirestex(_pTexture->crc, _ricecrc, palette, N64FormatSize(_pTexture->format, _pTexture->size), &ghqTexInfo) &&
+	if (config.textureFilter.txHiresEnable != 0 &&
+			txfilter_hirestex(_pTexture->crc, _ricecrc, palette, N64FormatSize(_pTexture->format, _pTexture->size), &ghqTexInfo) &&
 			ghqTexInfo.width != 0 && ghqTexInfo.height != 0) {
 		ghqTexInfo.format = gfxContext.convertInternalTextureFormat(ghqTexInfo.format);
 		Context::InitTextureParams params;
@@ -2047,7 +2049,10 @@ void TextureCache::_updateBackground()
 
 void TextureCache::clear()
 {
-
+	// The guest may reuse the same tile/TMEM/combiner on the next draw.
+	// Cache invalidation must invalidate the corresponding draw state too.
+	gDP.changed |= CHANGED_TILE | CHANGED_TMEM;
+	gSP.changed |= CHANGED_TEXTURE;
 	current[0] = current[1] = nullptr;
 
 	for (auto cur = m_textures.cbegin(); cur != m_textures.cend(); ++cur) {

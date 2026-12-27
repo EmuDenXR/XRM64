@@ -2,7 +2,8 @@
 // Presentation below reads only these snapshots, after all runtime releases.
 rmgxr::mirror::DesktopEyes directDesktopMirror;
 void CaptureDirectDesktop(bool world,bool hudFresh){
- if(g_liveDesktopDisplay.load(std::memory_order_relaxed)==0){directDesktopMirror.Invalidate();return;}
+ const int mode=g_liveDesktopDisplay.load(std::memory_order_relaxed);
+ if(mode==0){directDesktopMirror.Invalidate();return;}
  world=world&&directOwnership[0]==2&&directOwnership[1]==2;
  hudFresh=hudFresh&&directHudOwnership==2;
  XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -23,7 +24,7 @@ void CaptureDirectDesktop(bool world,bool hudFresh){
   for(unsigned e=0;e<2;++e)directDesktopMirror.hudClip[e]=rmgxr::projection::Multiply(eye[e],hudFromUnitQuad);
  }
  GLint viewport[4]{};gl->glGetIntegerv(GL_VIEWPORT,viewport);
- directDesktopMirror.Capture(gl,world,directFbo,swapchainWidth,swapchainHeight,hudFresh,directHudFbo,hudSwapchainWidth,hudSwapchainHeight,directMenuActive,std::max(viewport[2],viewport[3]),directMrMode!=0,rmgxr::mixed_reality::ClearColor(directMrMode,directMrKeyRgb));
+ directDesktopMirror.Capture(gl,world,directFbo,swapchainWidth,swapchainHeight,hudFresh,directHudFbo,hudSwapchainWidth,hudSwapchainHeight,directMenuActive,std::max(viewport[2],viewport[3]),directMrMode!=0,rmgxr::mixed_reality::ClearColor(directMrMode,directMrKeyRgb),mode);
 }
 void PresentDirectDesktop(){
  const int mode=g_liveDesktopDisplay.load(std::memory_order_relaxed);if(!mode)return;

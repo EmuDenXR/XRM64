@@ -62,6 +62,14 @@ int main(int argc, char** argv)
     assert(!NewestRelease({ReleaseFixture("0.2.2", true)}, "0.2.1"));
     assert(!NewestRelease({ReleaseFixture("0.2.2", false, "bad")}, "0.2.1"));
 
+    const QJsonArray worldReleases{ReleaseFixture("0.2.3"), ReleaseFixture("0.2.2")};
+    const auto world = NewestRelease(worldReleases, "0.2.2");
+    assert(world && world->version == "0.2.3");
+    assert(world->fileName == "XRM64-0.2.3-Windows-x64.zip");
+    assert(!NewestRelease(worldReleases, "0.2.3"));
+    assert(!NewestRelease({ReleaseFixture("0.2.3", true)}, "0.2.2"));
+    assert(!NewestRelease({ReleaseFixture("0.2.3", false, "bad")}, "0.2.2"));
+
     QTemporaryDir directory;
     assert(directory.isValid());
     const QDir install(directory.filePath("with spaces & unicode"));

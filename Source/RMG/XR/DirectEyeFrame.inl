@@ -20,7 +20,7 @@ std::array<unsigned, 2> directOwnership{}; // 0 free, 1 acquired, 2 waited
 std::uint64_t directSerial = 0;
 DWORD directThread = 0;
 std::array<rmgxr::projection::Matrix,2> directPlaneProjection{},directBackgroundProjection{};
-bool directBackgroundFrame=false;unsigned directBackgroundCopies=0;float directBackgroundParallax=1;std::array<float,3> directBackgroundRotation{};
+bool directBackgroundFrame=false;unsigned directBackgroundCopies=0;float directBackgroundParallax=1;std::array<float,2> directBackgroundAngularScale{1,1};std::array<float,3> directBackgroundRotation{};
 bool directBegun = false, directReady = false, directFatal = false;
 bool directViewsValid = false, directLastPairValid = false;
 ::rmgxr::frame_wait::Pipeline directWaitPipeline;
@@ -386,6 +386,7 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         directBackgroundFrame=directNativeFrame&&bg.enabled&&nativeAnchorValid;
         directBackgroundCopies=unsigned(std::clamp(directOptions.copies,0,16));
         directBackgroundParallax=directOptions.parallax;
+        directBackgroundAngularScale=::rmgxr::angular_background::Scale(directSizing.background,directSizing.height,bg.distance);
         XrPosef backgroundAnchor=nativeAnchor;
         if(directBackgroundFrame&&directOptions.backgroundPlacement==0)
             directBackgroundFrame=rmgxr::projection::HeadPose(directViews,backgroundAnchor);
@@ -507,6 +508,7 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
         std::copy(directPlaneProjection[eye].begin(),directPlaneProjection[eye].end(),out->clipFromPlane[eye]);
     out->mixedRealityMode=directMrMode;out->mixedRealityHideBackdrop=directMrHide?(directMrMode==1?1u:2u):0u;
     out->backgroundCopies=directBackgroundCopies;out->backgroundParallax=directBackgroundParallax;
+    out->backgroundAngularScaleX=directBackgroundAngularScale[0];out->backgroundAngularScaleY=directBackgroundAngularScale[1];
     out->backgroundScreen=directBackgroundFrame?1:0;
     if(directBackgroundFrame)for(unsigned e=0;e<2;++e)std::copy(directBackgroundProjection[e].begin(),directBackgroundProjection[e].end(),out->clipFromBackground[e]);
     out->manualPlaneDistance=2.5f;out->manualPlaneWidth=2.f;out->manualGameUnitsPerMetre=NativeUnitsPerMeter();

@@ -664,12 +664,16 @@ TxFilter::reloadhirestex()
 {
 	DBG_INFO(80, wst("Reload hires textures from texture pack.\n"));
 
+	if (_txHiResLoader == nullptr)
+		return 0;
 	if (_txHiResLoader->reload()) {
 		_options |= HIRESTEXTURES_MASK;
 		return 1;
 	}
 
-	_options &= ~HIRESTEXTURES_MASK;
+	// A cache-only pack can still be valid after a reload was refused.
+	if (_txHiResLoader->empty())
+		_options &= ~HIRESTEXTURES_MASK;
 	return 0;
 }
 

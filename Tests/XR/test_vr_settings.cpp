@@ -511,6 +511,42 @@ int main(int argc,char**argv){
  assert(near(RMGVRSettings::Float(SettingsID::GUI_XR_HudWidth),4.5f));
  romOpen=false;values=globalBefore;
  {
+  const auto savedProfiles=profiles;const auto oldGlobals=values;
+  {
+   SettingsDialog d;
+   d.gameSection="9EC41ABF2519FC386CADD0731F6E868C";
+   d.vrFixesWidget=new VRFixesWidget(d.gameSection,"Donkey Kong 64",&d);
+   d.ShowGameVRTab();
+   auto* menu=d.vrFixesWidget->findChild<QComboBox*>("RMG_XR_DK64_WORLD_VISIBILITY");
+   assert(menu);
+   menu->setCurrentIndex(menu->findData(static_cast<int>(RMGVRFixes::DK64Mode::Enabled)));
+   d.xrSaveToGame->click();
+   const auto profile=RMGVRSettings::ProfileSection(d.gameSection);
+   assert(CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64Visibility,profile));
+   assert(CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64NoBudget,profile));
+   d.xrUseGameProfile->setChecked(false);
+   menu->setCurrentIndex(menu->findData(static_cast<int>(RMGVRFixes::DK64Mode::Adaptive)));
+   d.saveVRSettings();
+   assert(!CoreSettingsGetBoolValue(SettingsID::GUI_XR_UseGameProfile,profile));
+   assert(CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64Visibility,profile));
+   assert(!CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64NoBudget,profile));
+   // A detached or stale widget must never update the previous ROM.
+   menu->setCurrentIndex(menu->findData(static_cast<int>(RMGVRFixes::DK64Mode::Enabled)));
+   d.showGameSettings=false;
+   d.xrGameProfileMode=false;
+   d.saveVRSettings();
+   assert(!d.saveCurrentVRToGame());
+   assert(!CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64NoBudget,profile));
+   d.showGameSettings=true;
+   d.gameSection=conkerMD5;
+   assert(d.saveCurrentVRToGame());
+   assert(!CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64NoBudget,profile));
+   assert(!CoreSettingsGetBoolValue(SettingsID::GUI_XR_FixDK64NoBudget,conker));
+  }
+  profiles=savedProfiles;values=oldGlobals;
+  std::cout<<"DK64 culling save paths PASS: explicit per-game save and OK with inherited settings\n";
+ }
+ {
   VRFixesWidget w(conkerMD5,"Conker");auto* world=w.findChild<QCheckBox*>("RMG_XR_CONKER_WORLD_CULL_TEST");
   auto* sectors=w.findChild<QCheckBox*>("RMG_XR_CONKER_SKY_SECTORS");auto* horizontal=w.findChild<QCheckBox*>("RMG_XR_CONKER_SKY_HORIZONTAL");
   assert(world&&world->isChecked()&&sectors&&!sectors->isChecked()&&horizontal&&!horizontal->isEnabled());

@@ -51,4 +51,7 @@ inline int ResolutionScalePercent(const std::string& profile) {
 // Standalone desktop output is a global backend choice. World/HUD tuning can
 // still come from independent game profiles without reopening an XR session.
 inline int Mode(){return CoreSettingsGetIntValue(SettingsID::GUI_XR_Mode)==7?7:Int(SettingsID::GUI_XR_Mode);}
+// Resolve the same backend as VidExt before attaching plugins. Standalone
+// SBS overrides a game's saved Native mode. A desktop mirror does not.
+inline bool GameFixesAtLaunch(bool netplay){return !netplay && Mode()==2;}
 }

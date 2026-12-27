@@ -26,6 +26,20 @@ int main(){
  fs::rename(rom,pack/"removed-test-source"); // force real HTS-only load, no source folder
  init();assert(txfilter_has_hires());info={};assert(txfilter_hirestex(0,Checksum(0x12345678,0),nullptr,N64FormatSize(0,2),&info)&&info.width==2);
  txfilter_shutdown();assert(!txfilter_has_hires());
+ // A cache-only pack must survive a manual reload with an empty source
+ // directory. A subsequent valid source with the same key must replace it.
+ init();
+ const auto before=fs::file_size(hts);
+ fs::create_directories(rom/"nested");
+ assert(!txfilter_reloadhirestex() && txfilter_has_hires() && fs::file_size(hts)==before);
+ info={};assert(txfilter_hirestex(0,Checksum(0x12345678,0),nullptr,N64FormatSize(0,2),&info)&&info.width==2);
+ png_image replacement{};replacement.version=PNG_IMAGE_VERSION;replacement.width=4;replacement.height=4;replacement.format=PNG_FORMAT_RGBA;
+ unsigned char updated[64];for(auto& v:updated)v=255;
+ const auto nested=(rom/"nested"/png.filename()).lexically_relative(fs::current_path()).string();
+ assert(png_image_write_to_file(&replacement,nested.c_str(),0,updated,0,nullptr));
+ assert(txfilter_reloadhirestex() && txfilter_has_hires());
+ info={};assert(txfilter_hirestex(0,Checksum(0x12345678,0),nullptr,N64FormatSize(0,2),&info)&&info.width==4 && info.height==4);
+ txfilter_shutdown();
  // Starting a different game with the same texture checksum must not inherit the pack.
  assert(txfilter_init(256,256,32,options,1024*1024,cache.wstring().c_str(),dump.wstring().c_str(),pack.wstring().c_str(),L"XR_OTHER_TEST",nullptr));
  assert(!txfilter_has_hires());info={};assert(!txfilter_hirestex(0,Checksum(0x12345678,0),nullptr,N64FormatSize(0,2),&info));

@@ -126,6 +126,8 @@ uint64_t SharedRomKey(){return 0;}
 #include "NativeStableClouds.inl"
 #define glDepthRangef gpu->glDepthRangef
 #define glDepthFunc gpu->glDepthFunc
+namespace inspector=rmgxr::inspector;
+#include "RMGXRStereoWindow.h"
 #include "NativeSharedBackdrop.inl"
 #undef glDepthRangef
 #undef glDepthFunc

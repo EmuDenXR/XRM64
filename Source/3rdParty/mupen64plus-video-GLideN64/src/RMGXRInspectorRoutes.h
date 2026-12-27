@@ -15,7 +15,7 @@ enum class Reason : unsigned {
     LateFullscreen, BackgroundAfterWorld, BackgroundProjectionUnavailable,
     BackgroundShaderUnavailable, BackgroundTransformUnavailable, HudShaderUnavailable, AuxiliaryTarget, SourceColorIdentity, CpuRasterCanvas, CachedDepthImage, PreparationClear, CoordinateBank, EyeFrustumCull, PaperOffstageActor, PaperBorder, Count
 };
-enum class Cover : unsigned { Unobserved, Extended, InvalidDomain, SourceScissor, RuntimePlane, ShaderUnavailable, AuthoredRaster, GradientSphere, CylindricalSprites, StableSkySprite, SparseSphere, RasterPanorama, FlatRepeat };
+enum class Cover : unsigned { Unobserved, Extended, InvalidDomain, SourceScissor, RuntimePlane, ShaderUnavailable, AuthoredRaster, GradientSphere, CylindricalSprites, StableSkySprite, SparseSphere, RasterPanorama, FlatRepeat, Dk64WorldSky };
 struct RouteOutcome {
     std::uint32_t frame=0, draw=0;
     const char* triangleEvidenceFamily=nullptr; // Static diagnostic name; not a routing override.
@@ -29,6 +29,17 @@ struct RouteOutcome {
         std::array<float,16> matrix{};
     };
     std::optional<std::array<CameraUpload,2>> camera;
+    // Only exact DK64 sky family captures. Masks are admission evidence, not
+    // rendering authority; absence means no diagnostic for this draw.
+    struct SkyAudit {
+        std::uint64_t rawMux=0,programKey=0,rom=0;
+        std::uint32_t refs=0,classification=0,transform=0;
+        int window=-1,scissor=-1;
+        unsigned mode=0;
+        bool custom=false;unsigned copies=0;std::array<float,2> angularScale{1,1};
+        std::array<std::array<float,16>,2> matrices{};
+    };
+    std::optional<SkyAudit> dk64Sky;
 };
 using OutcomeSink=void(*)(void*,const RouteOutcome&);
 struct PendingRoute { void* owner=nullptr;OutcomeSink sink=nullptr;std::uint32_t frame=0,draw=0; };
@@ -57,6 +68,13 @@ public:
     std::uint32_t Frame()const{return outcome.frame;}
     std::uint32_t DrawIndex()const{return outcome.draw;}
     void TriangleEvidence(const char* family){outcome.triangleEvidenceFamily=family;}
+    void SkyClass(const RouteOutcome::SkyAudit& value){outcome.dk64Sky=value;}
+    void SkyTransform(std::uint32_t mask,int window,int scissor,unsigned mode,bool custom,
+                      const std::array<std::array<float,16>,2>& matrices){
+        if(!outcome.dk64Sky)return;auto& a=*outcome.dk64Sky;a.transform=mask;a.window=window;
+        a.scissor=scissor;a.mode=mode;a.custom=custom;a.matrices=matrices;
+    }
+    void SkyControls(unsigned copies,const std::array<float,2>&scale){if(outcome.dk64Sky){outcome.dk64Sky->copies=copies;outcome.dk64Sky->angularScale=scale;}}
     void Draw(Pass pass){++outcome.calls[unsigned(pass)];}
     void Why(Reason reason){outcome.reasons|=1U<<unsigned(reason);}
     void Coverage(unsigned eye,Cover value){if(eye<2)outcome.cover[eye]=value;}
@@ -66,6 +84,12 @@ public:
 };
 inline RouteScope* CurrentRoute(){return activeRoute&&activeRoute->Active()?activeRoute:nullptr;}
 inline void RouteReason(Reason reason){if(auto*s=CurrentRoute())s->Why(reason);}
+inline void RouteSkyClass(const RouteOutcome::SkyAudit& value){if(auto*s=CurrentRoute())s->SkyClass(value);}
+inline void RouteSkyTransform(std::uint32_t mask,int window,int scissor,unsigned mode,bool custom,
+                               const std::array<std::array<float,16>,2>& matrices){
+    if(auto*s=CurrentRoute())s->SkyTransform(mask,window,scissor,mode,custom,matrices);
+}
+inline void RouteSkyControls(unsigned copies,const std::array<float,2>&scale){if(auto*s=CurrentRoute())s->SkyControls(copies,scale);}
 inline void RouteCover(unsigned eye,Cover cover){if(auto*s=CurrentRoute())s->Coverage(eye,cover);}
 inline void RouteCamera(unsigned eye,bool enabled,const std::array<float,16>&matrix,std::uint64_t serial,std::uint32_t color){
     if(auto*s=CurrentRoute())s->Camera(eye,enabled,matrix,serial,color);

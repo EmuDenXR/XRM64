@@ -112,11 +112,16 @@ static void checkHotkeys()
 	}
 
 	if (osal_is_key_pressed(config.hotkeys.enabledKeys[Config::hkHdTexToggle], 0x0001)) {
-		if (config.textureFilter.txHiresEnable == 0)
-			dwnd().getDrawer().showMessage("Enable HD textures\n", Milliseconds(750));
-		else
-			dwnd().getDrawer().showMessage("Disable HD textures\n", Milliseconds(750));
+		// Finish queued texrect work while its original texture resources exist.
+		dwnd().getDrawer().flush();
 		config.textureFilter.txHiresEnable = !config.textureFilter.txHiresEnable;
+		if (config.textureFilter.txHiresEnable != 0) {
+			TFH.ensureHiresInitialized();
+			dwnd().getDrawer().showMessage(TFH.hasHiresTextures() ?
+				"Enable HD textures\n" : "HD textures enabled (no pack found)\n", Milliseconds(750));
+		} else {
+			dwnd().getDrawer().showMessage("Disable HD textures\n", Milliseconds(750));
+		}
 		textureCache().clear();
 	}
 
@@ -124,9 +129,12 @@ static void checkHotkeys()
 		/* Force reload hi-res textures. Useful for texture artists */
 		if (osal_is_key_pressed(config.hotkeys.enabledKeys[Config::hkHdTexReload], 0x0001)) {
 			dwnd().getDrawer().showMessage("Reload HD textures\n", Milliseconds(750));
-			if (txfilter_reloadhirestex()) {
-				textureCache().clear();
-			}
+			dwnd().getDrawer().flush();
+			TFH.ensureHiresInitialized();
+			// Failed reload can also discard the source cache; old GPU entries
+			// must not survive either outcome.
+			txfilter_reloadhirestex();
+			textureCache().clear();
 		}
 
 		/* Turn on texture dump */

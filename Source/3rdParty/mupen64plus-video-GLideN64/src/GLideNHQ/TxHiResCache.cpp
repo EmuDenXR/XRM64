@@ -113,11 +113,18 @@ boolean TxHiResCache::_HiResTexPackPathExists() const
 
 bool TxHiResCache::_load(boolean replace) /* 0 : reload, 1 : replace partial */
 {
-	if (_texPackPath.empty() || _ident.empty())
+	// Cache-only packs are supported. Do not truncate a prebuilt cache when
+	// there are no source textures from which to regenerate it.
+	if (_texPackPath.empty() || _ident.empty() ||
+		(getOptions() & HIRESTEXTURES_MASK) != RICE_HIRESTEXTURES ||
+		!_HiResTexPackPathExists())
 		return false;
 
-	if (!replace)
-		TxCache::clear();
+	// A directory may be empty or contain only unsupported files. In
+	// particular, clear() truncates a valid HTS. Wait for a decoded
+	// replacement and share this decision across recursive subfolders.
+	bool clearPending = !replace;
+	_abortLoad = false;
 
 	tx_wstring dir_path(_texPackPath);
 
@@ -137,13 +144,13 @@ bool TxHiResCache::_load(boolean replace) /* 0 : reload, 1 : replace partial */
 		dir_path += OSAL_DIR_SEPARATOR_STR;
 		dir_path += _ident;
 
-		const LoadResult res = _loadHiResTextures(dir_path.c_str(), replace);
+		const LoadResult res = _loadHiResTextures(dir_path.c_str(), replace, clearPending);
 		if (res == resError) {
 			if (_callback) (*_callback)(wst("Texture pack load failed. Clear hiresolution texture cache.\n"));
 			INFO(80, wst("Texture pack load failed. Clear hiresolution texture cache.\n"));
 			clear();
 		}
-		return res == resOk;
+		return res == resOk && !clearPending;
 	}
 	return false;
 }
@@ -153,7 +160,7 @@ bool TxHiResCache::reload()
 	return _load(0) && !TxCache::empty() && TxCache::save();
 }
 
-TxHiResCache::LoadResult TxHiResCache::_loadHiResTextures(const wchar_t * dir_path, boolean replace)
+TxHiResCache::LoadResult TxHiResCache::_loadHiResTextures(const wchar_t * dir_path, boolean replace, bool& clearPending)
 {
 	DBG_INFO(80, wst("-----\n"));
 	DBG_INFO(80, wst("path: %ls\n"), dir_path);
@@ -195,7 +202,7 @@ TxHiResCache::LoadResult TxHiResCache::_loadHiResTextures(const wchar_t * dir_pa
 
 		/* recursive read into sub-directory */
 		if (osal_is_directory(texturefilename.c_str())) {
-			result = _loadHiResTextures(texturefilename.c_str(), replace);
+			result = _loadHiResTextures(texturefilename.c_str(), replace, clearPending);
 			if (result == resOk)
 				continue;
 			else
@@ -236,8 +243,8 @@ TxHiResCache::LoadResult TxHiResCache::_loadHiResTextures(const wchar_t * dir_pa
 			continue;
 		}
 
-		/* check if we already have it in hires texture cache */
-		if (!replace) {
+		// Only skip duplicates from this load, never the previous pack.
+		if (!replace && !clearPending) {
 			uint64 chksum64 = (uint64)palchksum;
 			if (chksum) {
 				chksum64 <<= 32;
@@ -281,6 +288,10 @@ TxHiResCache::LoadResult TxHiResCache::_loadHiResTextures(const wchar_t * dir_pa
 			DBG_INFO(80, wst("removed duplicate old cache.\n"));
 		}
 
+		if (clearPending) {
+			TxCache::clear();
+			clearPending = false;
+		}
 		/* add to cache */
 		const boolean added = TxCache::add(chksum64, &tmpInfo);
 		free(tex);
@@ -313,6 +324,12 @@ bool TxHiResCache::empty() const
 
 bool TxHiResCache::add(Checksum checksum, GHQTexInfo *info, int dataSize)
 {
+	// Runtime palette conversion must not modify the prebuilt HTS.
+	// Source-pack generation calls TxCache::add directly, and memory-cache
+	// insertion still works as before. The converted pixels are returned
+	// to the current draw even when persistent insertion is skipped.
+	if ((getOptions() & FILE_HIRESTEXCACHE) != 0)
+		return false;
 	return TxCache::add(checksum, info, dataSize);
 }
 

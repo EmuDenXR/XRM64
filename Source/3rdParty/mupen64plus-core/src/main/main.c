@@ -1131,14 +1131,19 @@ static void rmgxr_conker_cull_tick(void)
 #include "RmgXrDK64Visibility.h"
 static void rmgxr_dk64_visibility_tick(void)
 {
-    static int previous=999,previousGate=-1;
+    static int previous=999,previousGate=-1,previousSurface=999,previousSurfaceGate=-1;
     static int mapActive=0;
     const char*flag=getenv("RMG_XR_DK64_WORLD_VISIBILITY");
     const int known=strcmp(ROM_SETTINGS.MD5,RMGXR_DK64_US_MD5)==0;
-    const int selected=known&&flag&&flag[0]=='1'&&rmgxr_visibility_requested(
-        getenv("RMG_XR_GAME_VISIBILITY_FIXES"),flag,getenv("RMG_XR_NATIVE_CAMERA"),getenv("RMG_XR_DIRECT_EYES"));
-    int gate, map, rollback;
-    if(!known){previous=999;previousGate=-1;mapActive=0;return;}
+    const int policy=dk64_mode(flag);
+    const int selected=known && policy!=DK64_OFF && rmgxr_visibility_requested(
+        getenv("RMG_XR_GAME_VISIBILITY_FIXES"),"1",getenv("RMG_XR_NATIVE_CAMERA"),getenv("RMG_XR_DIRECT_EYES"));
+    const int surfaceSelected=selected;
+    uint32_t *const islesRam=g_dev.rdram.dram;
+    const size_t islesSize=g_dev.rdram.dram_size;
+    const int isles=selected ? dk64_isles_route(islesRam,islesSize,policy) : DK64_ISLES_OFF;
+    int gate, map, rollback, surfaceGate, surface;
+    if(!known){previous=previousSurface=999;previousGate=previousSurfaceGate=-1;mapActive=0;return;}
     /* Never enable the actor patch. Restore exactly its original bytes if a
      * previous candidate's savestate contains the old patched code. */
     rollback=rmgxr_cull_apply(&rmgxr_dk64_actor_rollback,g_dev.rdram.dram,g_dev.rdram.dram_size,
@@ -1155,7 +1160,7 @@ static void rmgxr_dk64_visibility_tick(void)
      * an old save-state; the full exact function witness prevents writes
      * to unrelated code or foreign edits. */
     map=rmgxr_cull_apply(&rmgxr_dk64_loaded_map,g_dev.rdram.dram,g_dev.rdram.dram_size,
-        ROM_SETTINGS.MD5,gate,rmgxr_sm64_invalidate,&g_dev.r4300);
+        ROM_SETTINGS.MD5,gate || isles==DK64_ISLES_SECTIONS,rmgxr_sm64_invalidate,&g_dev.r4300);
     mapActive=(map==RMGXR_CULL_APPLIED||map==RMGXR_CULL_ACTIVE);
     if(map==RMGXR_CULL_APPLIED||map==RMGXR_CULL_RESTORED||(selected&&map!=previous)){
         DebugMessage(M64MSG_INFO,"RMG XR DK64 map-only loaded chunk visibility=%d Adventure gate=%d",map,gate);
@@ -1163,6 +1168,146 @@ static void rmgxr_dk64_visibility_tick(void)
         if(path&&path[0]){FILE*log=fopen(path,"a");if(log){fprintf(log,"DK64 map-only status=%d gate=%d active=%d actor-rollback=%d\n",map,gate,mapActive,rollback);fclose(log);}}
     }
     previous=map;
+    /* Restore even after a state load or a map change. A single-word patch
+     * lets other maps skip scanning the function when no restore is due. */
+    if (known && islesRam && islesSize>=0x800000u) {
+        const rmgxr_cull_patch *site=dk64_isles_portal_words;
+        const int want=isles==DK64_ISLES_PORTAL && gate && mapActive && dk64_constructor_matches(islesRam);
+        if (want || islesRam[(site->address-0x80000000u)/4]==site->replacement) {
+            int status=rmgxr_cull_apply(&dk64_isles_portal,islesRam,islesSize,
+                ROM_SETTINGS.MD5,want,rmgxr_sm64_invalidate,&g_dev.r4300);
+            if (status==RMGXR_CULL_APPLIED || status==RMGXR_CULL_RESTORED)
+                DebugMessage(M64MSG_INFO,"RMG XR DK64 Isles exterior status=%d",status);
+        }
+    }
+    /* Restore also after state loads, disabling or entering a scripted scene. */
+    if (known && islesRam && islesSize>=0x800000u) {
+        int status=dk64_portal_update(islesRam,islesSize,ROM_SETTINGS.MD5,gate && mapActive,
+            policy,rmgxr_sm64_invalidate,&g_dev.r4300);
+        if (status==RMGXR_CULL_APPLIED || status==RMGXR_CULL_RESTORED)
+            DebugMessage(M64MSG_INFO,"RMG XR DK64 local portals status=%d map=%u mask=%04x",
+                status,islesRam[0x76a0a8/4],islesRam[0x657704/4]&65535u);
+    }
+
+    surfaceGate=surfaceSelected&&(
+        rmgxr_dk64_adventure_ready(g_dev.rdram.dram,g_dev.rdram.dram_size)||
+        rmgxr_dk64_title_water_ready(g_dev.rdram.dram,g_dev.rdram.dram_size));
+    // The same existing game fix controls a separate transaction. The proven map
+    // visibility remains enabled/disabled exactly as before.
+    surface=rmgxr_cull_apply(&rmgxr_dk64_animated_surfaces,g_dev.rdram.dram,g_dev.rdram.dram_size,
+        ROM_SETTINGS.MD5,surfaceGate,rmgxr_sm64_invalidate,&g_dev.r4300);
+    if(surface==RMGXR_CULL_APPLIED||surface==RMGXR_CULL_RESTORED||
+      (surfaceSelected&&(surface!=previousSurface||surfaceGate!=previousSurfaceGate))){
+        DebugMessage(M64MSG_INFO,"RMG XR DK64 animated surfaces status=%d gate=%d",surface,surfaceGate);
+        const char*path=getenv("RMG_XR_DK64_VISIBILITY_LOG");
+        if(path&&path[0]){FILE*log=fopen(path,"a");if(log){fprintf(log,"DK64 animated-surface status=%d gate=%d\n",surface,surfaceGate);fclose(log);}}
+    }
+    previousSurface=surface;previousSurfaceGate=surfaceGate;
+    /* Render call sites only: actor models, props, billboards, the resident
+     * render tree and distance fade. The old broad actor function stays rollback-only. */
+    {
+        static int prior[sizeof(rmgxr_dk64_render_profiles)/sizeof(rmgxr_dk64_render_profiles[0])];
+        static int priorGate=-1;
+        size_t i;
+        for(i=0;i<sizeof(prior)/sizeof(prior[0]);++i){
+            int status=rmgxr_cull_apply(rmgxr_dk64_render_profiles[i],g_dev.rdram.dram,g_dev.rdram.dram_size,
+                ROM_SETTINGS.MD5,gate,rmgxr_sm64_invalidate,&g_dev.r4300);
+            if(status==RMGXR_CULL_APPLIED||status==RMGXR_CULL_RESTORED||(selected&&(status!=prior[i]||gate!=priorGate))){
+                DebugMessage(M64MSG_INFO,"RMG XR DK64 %s status=%d Adventure gate=%d",rmgxr_dk64_render_profiles[i]->id,status,gate);
+                const char*path=getenv("RMG_XR_DK64_VISIBILITY_LOG");
+                if(path&&path[0]){FILE*log=fopen(path,"a");if(log){fprintf(log,"DK64 %s status=%d gate=%d\n",rmgxr_dk64_render_profiles[i]->id,status,gate);fclose(log);}}
+            }
+            prior[i]=status;
+        }
+        priorGate=gate;
+    }
+    {
+        static unsigned lastmap=~0u;
+        static int lastgate=-1, lastactor=-1,lastswarm=-1,lastbarrels=-1,lastvines=-1;
+        uint32_t *mem=g_dev.rdram.dram;
+        size_t size=g_dev.rdram.dram_size;
+        if (mem && size>=0x800000u) {
+            unsigned scene=mem[0x76a0a8/4];
+            int valid=dk64_constructor_matches(mem);
+            int active=gate && mapActive && valid && scene>0 && scene<216 &&
+                scene!=40 && scene!=76 && scene!=80 && scene!=81 &&
+                (mem[0x750ab4/4]>>24)==1 && !(mem[0x7fbb60/4]&0x100002u);
+            int actors=rmgxr_cull_apply(&rmgxr_dk64_actor_range,mem,size,
+                ROM_SETTINGS.MD5,active,rmgxr_sm64_invalidate,&g_dev.r4300);
+            int reserve=selected && valid && (mem[0x755318/4]>>24)==6 &&
+                mem[0x7444e4/4]==176 && (mem[0x750ab4/4]>>24)==1;
+            int gfx=rmgxr_cull_apply(&dk64_dl,mem,size,ROM_SETTINGS.MD5,reserve,
+                rmgxr_sm64_invalidate,&g_dev.r4300);
+            int ready=active && dk64_has_space(mem);
+            int swarm=RMGXR_CULL_IDLE;
+            if (known && (dk64_bat_map(scene) || mem[0x24804/4]==0x00a08825u ||
+                          mem[0x2602c/4]==0x10000094u || mem[0x26024/4]==0x3c010004u)) {
+                struct r4300_core *cpu=&g_dev.r4300;
+                const uint32_t *regs=r4300_cp0_regs(&cpu->cp0);
+                swarm=dk64_update_swarm(mem,size,ROM_SETTINGS.MD5,active ? policy : DK64_OFF,
+                    *r4300_pc(cpu),(uint32_t)r4300_regs(cpu)[31],
+                    (regs[CP0_STATUS_REG]&CP0_STATUS_EXL) ? regs[CP0_EPC_REG] : 0u,
+                    rmgxr_sm64_invalidate,cpu);
+            }
+            /* Reverse the old draw-only workaround if loaded from a state.
+             * Do not draw an AI actor which the game has put to sleep. */
+            if (known && mem[0x727ebc/4]==dk64_sleep_words[0].replacement) {
+                struct r4300_core *cpu=&g_dev.r4300;
+                const uint32_t *regs=r4300_cp0_regs(&cpu->cp0);
+                int status=dk64_sleep_tick(mem,size,ROM_SETTINGS.MD5,0,*r4300_pc(cpu),
+                    (uint32_t)r4300_regs(cpu)[31],(regs[CP0_STATUS_REG]&CP0_STATUS_EXL) ?
+                    regs[CP0_EPC_REG] : 0u,rmgxr_sm64_invalidate,cpu);
+                if (status==RMGXR_CULL_APPLIED || status==RMGXR_CULL_RESTORED)
+                    DebugMessage(M64MSG_INFO,"RMG XR DK64 Isles suspended draw status=%d",status);
+            }
+            if (known) {
+                int moving=active && (actors==RMGXR_CULL_ACTIVE || actors==RMGXR_CULL_APPLIED) &&
+                    mem[0x727ebc/4]==dk64_sleep_words[0].original;
+                /* Unwind the old Isles pair before entering a different map.
+                 * The field path uses distinct witnesses, including on load. */
+                if (scene!=34 && mem[0x75eb8c/4]==0xaa46140cu)
+                    dk64_isles_motion(mem,size,0);
+                dk64_field_motion(mem,size,moving ? policy : DK64_OFF);
+                if (valid)
+                    dk64_tag_barrels(mem,moving ? policy : DK64_OFF);
+                if (mem[0x727a08/4]==dk64_enc_words[0].replacement ||
+                    (moving && dk64_enc_layout(scene,0))) {
+                    struct r4300_core *cpu=&g_dev.r4300;
+                    const uint32_t *regs=r4300_cp0_regs(&cpu->cp0);
+                    dk64_enc_tick(mem,size,moving ? policy : DK64_OFF,ROM_SETTINGS.MD5,
+                        *r4300_pc(cpu),(uint32_t)r4300_regs(cpu)[31],
+                        (regs[CP0_STATUS_REG]&CP0_STATUS_EXL) ? regs[CP0_EPC_REG] : 0u,
+                        rmgxr_sm64_invalidate,cpu);
+                }
+                if (scene==34) {
+                    int change=dk64_isles_motion(mem,size,moving && isles==DK64_ISLES_PORTAL);
+                    if (change)
+                        DebugMessage(M64MSG_INFO,"RMG XR DK64 Isles patrol range %s",change>0?"extended":"restored");
+                }
+            }
+            if (valid && (selected || actors==RMGXR_CULL_RESTORED || lastgate==1 || swarm==RMGXR_CULL_RESTORED)) {
+                const int mode=active ? policy : DK64_OFF;
+                dk64_counts ranges=dk64_range_tick(mem,size,mode);
+                const int islesMode=isles==DK64_ISLES_PORTAL ? mode : DK64_OFF;
+                unsigned hub=dk64_isles_hub(mem,islesMode);
+                int vines=(int)dk64_vines(mem,mode);
+                int barrels=(int)dk64_training(mem,ready);
+                if (selected && (lastvines!=vines || lastbarrels!=barrels || lastswarm!=swarm ||
+                    scene!=lastmap || lastgate!=active || lastactor!=actors || ranges.cues)) {
+                    const char *path=getenv("RMG_XR_DK64_VISIBILITY_LOG");
+                    if (path && *path) {
+                        FILE *log=fopen(path,"a");
+                        if (log) {
+                            fprintf(log,"DK64 range map=%u active=%d meshes=%u cards=%u cueChanges=%u actorStatus=%d critters=%d barrels=%d gfx=%d commands=%u mode=%d vines=%d hub=%u\n",
+                                scene,active,ranges.meshes,ranges.cards,ranges.cues,actors,swarm,barrels,gfx,mem[0x76a058/4],mode,vines,hub);
+                            fclose(log);
+                        }
+                    }
+                }
+                lastgate=active;lastmap=scene;lastactor=actors;lastswarm=swarm;lastbarrels=barrels;lastvines=vines;
+            }
+        }
+    }
 }
 #include "RmgXrConkerSkySectors.h"
 void rmgxr_conker_sky_mapped(uint32_t start,uint32_t end,uint32_t physical)

@@ -19,6 +19,17 @@ inline bool VisibilityRequested(const char*component){
  const char*specific=std::getenv(component);
  return specific?one(specific):one(profile);
 }
+// Match the existing preparation gate once per task. Non-Banjo tasks
+// never own plans, including when the previous ROM was Banjo-Kazooie.
+inline bool TaskEligible(const char* rom, bool f3dex) {
+ return f3dex && rom && std::strcmp(rom, "Banjo-Kazooie")==0;
+}
+template<class Map,class Water,class Levels>
+inline bool HasAnchors(const Map& map,const Water& water,const Levels& levels) {
+ if (map.valid || water.valid || water.pending) return true;
+ for (const auto& p:levels) if (p.valid || p.pending) return true;
+ return false;
+}
 inline bool extra=false;
 struct Group {unsigned anchor=0;std::vector<unsigned> calls;};
 struct Plan {

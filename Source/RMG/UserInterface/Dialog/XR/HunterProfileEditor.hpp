@@ -154,7 +154,12 @@ private:
         if(!scoped()||scopedKey->isEmpty())return {};
         return normalPath(QDir(directory).absoluteFilePath(*scopedKey+QStringLiteral(".rmgxr-hunter.csv")));
     }
-    static QString normalPath(const QString&p){return p.isEmpty()?QString():QDir::cleanPath(QDir::fromNativeSeparators(p));}
+    static QString normalPath(const QString& p){
+        // The portable renderer can report Data/... while the picker uses
+        // an absolute path. A first-time profile need not exist yet.
+        if(p.isEmpty())return {};
+        return QDir::cleanPath(QFileInfo(QDir::fromNativeSeparators(p)).absoluteFilePath());
+    }
     static QByteArray fileHash(const QString&path){QFile f(path);if(!f.exists())return {};if(!f.open(QIODevice::ReadOnly))return "unreadable";return QCryptographicHash::hash(f.readAll(),QCryptographicHash::Sha256);}
     static void actions(QComboBox*c){c->addItem(QObject::tr("Automatic (default)"),0);c->addItem(QObject::tr("Hide"),6);c->addItem(QObject::tr("HUD / interface"),8);c->addItem(QObject::tr("World / 3D object"),9);c->addItem(QObject::tr("Background"),10);}
     QString directory,activePath,activeGame,editingPath,selectedLabel;QByteArray baselineHash;bool sessionActive=false,changing=false,syncing=false,dirty=false;unsigned lastRevision=~0U,selectedScope=0;std::uint64_t selectedKey=0;
@@ -213,7 +218,7 @@ private:
         editingPath=path;profile=std::move(p);dirty=restore;baselineHash=restore?savedDraft->baseline:fileHash(path);parked.remove(path);location->setText(path);render();
         if(restore)status->setText(tr("Unsaved draft restored for this game. Save is explicit."));
         else if(scoped()&&path.isEmpty())status->setText(tr("No game profile is available for this ROM."));
-        else if(scoped()&&!QFileInfo::exists(path))status->setText(tr("No saved rules for this game. Start it to find and add rules."));
+        else if(scoped()&&!QFileInfo::exists(path))status->setText(tr("No saved rules for this game. Use Find & adjust while playing to add rules."));
         else if(scoped())status->setText(tr("Only this game's rules are shown. Save to keep your edits."));
         else status->setText(path.isEmpty()?tr("Start a game or select a saved profile."):tr("Shared draft loaded. Changes preview live; Save is explicit."));
         updateButtons();if(apply)publish(dirty);if(changed)changed();

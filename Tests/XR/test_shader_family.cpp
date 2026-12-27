@@ -1,9 +1,55 @@
+#include "RMGXRTrackerStorage.h"
+#include <unordered_map>
+#include <cstdint>
+#include <cassert>
+
+static void verifyTrackerStorage()
+{
+    using namespace rmgxr::tracker_storage;
+    Addresses addresses;
+    assert(addresses.size() == 0);
+    for (unsigned i = 0; i < 300; ++i) {
+        addresses.insert(i);
+        addresses.insert(i);
+        assert(addresses.size() == i + 1);
+    }
+    addresses.insert(0xffffffffu);
+    addresses.insert(0);
+    assert(addresses.size() == 301);
+    struct Global { std::size_t frameSlot = 0; unsigned sum = 0; };
+    struct Frame { unsigned draws = 0; };
+    FrameRecords<Global, Frame> frames;
+    std::unordered_map<unsigned, Global> elements;
+    for (unsigned frame = 0; frame < 10; ++frame) {
+        unsigned initializations = 0;
+        const unsigned count = (frame + 1) * 321;
+        const auto init = [&](Frame& current) {
+            assert(current.draws == 0);
+            ++initializations;
+        };
+        for (unsigned i = 0; i < count; ++i) {
+            ++frames.get(elements[count - i - 1], init).draws;
+        }
+        for (unsigned i = 0; i < count; ++i)
+            ++frames.get(elements[i], init).draws;
+        assert(initializations == count);
+        for (const auto& slot : frames) {
+            assert(slot.value.draws == 2);
+            slot.owner->sum += slot.value.draws;
+        }
+        frames.clear();
+        assert(frames.empty());
+    }
+    for (unsigned i = 0; i < 3210; ++i) assert(elements.at(i).sum == (10 - i / 321) * 2);
+}
+
 #include "RMGXRShaderFamily.h"
 #include <cassert>
 #include <iostream>
 #include <set>
 using namespace rmgxr::shader_family;
 int main(){
+ verifyTrackerStorage();
  Evidence f;f.target=Target::MainColor;f.primitive=Primitive::TexRect;f.source=Source::Texture;f.position=Position::ScreenXY;f.cycle=2;f.textured=true;f.combiner=0x3dfffffffffcf279ULL;f.otherMode=0xa0acff00000001ULL;
  assert(Classify(f)==Family::RasterCopy);const auto key=Key(f);
  auto resized=f;assert(Key(resized)==key); // No address/ROM/texture/image extent exists in Evidence.

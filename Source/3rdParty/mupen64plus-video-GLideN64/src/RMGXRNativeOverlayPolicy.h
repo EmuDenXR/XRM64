@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "RMGXR2DSemantics.h"
+#include "RMGXRDK64Counter.h"
 #include "RMGXRCpuRasterCanvas.h"
 #include "RMGXRSharedRasterPolicy.h"
 #include "RMGXRSceneViewport.h"
@@ -17,6 +18,8 @@
 #include "gSP.h"
 #include "VI.h"
 #include "gDP.h"
+#include "Log.h"
+#include "RMGXRInspectorRoutes.h"
 
 
 
@@ -1297,6 +1300,48 @@ template<typename Params> bool SharedBackdropTriangles(const Params&p){
 // Only shade-only, opaque, full-width horizontal bands qualify. Textured
 // artwork/clouds keep their authored angular extent and the original shader.
 template<typename Params> gradient::Band GradientBackdrop(const Params&p,bool candidate){
+ // Exact captured DK64 shade-only overscanned sky, not a generic background.
+ // The separate user-created custom screen is not a game-world sky.
+ static const bool worldSky=[](){const char*f=std::getenv("RMG_XR_DK64_SKY_WORLD");return f&&f[0]=='1'&&!f[1];}();
+ const std::uint64_t raw=gDP.combine.mux,key=p.combiner?p.combiner->getKey().getMux():0;
+ // CombinerKey stores the renderer flags in the upper eight bits. RDP.cpp
+ // masks muxs0 to 24 bits before assigning gDP.combine, so the raw mux and
+ // the program key are deliberately distinct and separately witnessed.
+ bool exactTitle=false;
+ if((worldSky||inspector::CurrentRoute())&&(raw==0x00fffffffffe793cULL||key==0x38fffffffffe793cULL)){
+  std::uint32_t a=0,b=0;if(HEADER){std::memcpy(&a,HEADER+0x10,4);std::memcpy(&b,HEADER+0x14,4);}
+  const std::uint64_t rom=(std::uint64_t(a)<<32)|b;
+  const bool known=rom==0xec58eabfad7c7169ULL||rom==0x11936d8c6f2c4b43ULL;
+  exactTitle=known;
+  const bool rdp=gDP.otherMode._u64==0x00882c0f00552048ULL&&gSP.geometryMode==0x00200004U&&
+     !gSP.texture.on&&!gDP.otherMode.depthCompare&&!gDP.otherMode.depthUpdate;
+  const bool shared=SharedCandidate()&&PixelUI()&&GenericUiTarget();
+  const bool position=known&&rdp&&candidate&&gradient::Dk64SkyPosition(p);
+  const std::uint32_t mask=unsigned(worldSky)|(unsigned(raw==0x00fffffffffe793cULL)<<1)|
+     (unsigned(key==0x38fffffffffe793cULL)<<2)|(unsigned(rdp)<<3)|(unsigned(known)<<4)|
+     (unsigned(candidate)<<5)|(unsigned(!gSharedPhase.world)<<6)|(unsigned(shared)<<7)|(unsigned(position)<<8);
+  inspector::RouteOutcome::SkyAudit audit;audit.rawMux=raw;audit.programKey=key;audit.rom=rom;
+  audit.refs=p.elements?p.elementsCount:p.verticesCount;audit.classification=mask;
+  inspector::RouteSkyClass(audit);
+  if(mask==0x1ffU){
+   gradient::Band result;result.dk64World=true;
+   result.surround=gradient::SurroundMesh(p,result.horizon);
+   return result;
+  }
+ }
+
+ // Non-textured angular skies from other titles. Leave the ordinary
+ // horizontal two-triangle band path below in charge of simple skies.
+ gradient::Band mesh;
+ if(candidate&&!exactTitle&&!gSharedPhase.world&&SharedCandidate()&&PixelUI()&&GenericUiTarget()&&
+    p.combiner&&!p.combiner->usesTexture()&&!gSP.texture.on&&!gDP.otherMode.depthCompare&&!gDP.otherMode.depthUpdate&&
+    !(gSP.geometryMode&(G_ZBUFFER|G_LIGHTING|G_FOG))&&
+    gDP.otherMode.cycleType==G_CYC_1CYCLE&&gDP.otherMode.alphaCompare==G_AC_NONE&&
+    !gDP.otherMode.forceBlender&&gradient::ShadeOnly(raw)&&
+    gDP.scissor.lrx-gDP.scissor.ulx>=.75f*VI.width&&gDP.scissor.lry-gDP.scissor.uly>=.60f*VI.height&&
+    gradient::SurroundMesh(p,mesh.horizon)&&!gradient::ReadBand(p).active){
+  mesh.surround=true;return mesh;
+ }
  if(!candidate||gSharedPhase.world||!SharedCandidate()||!PixelUI()||!GenericUiTarget()||
     gDP.otherMode.cycleType!=G_CYC_1CYCLE||gDP.otherMode.alphaCompare!=G_AC_NONE||
     (gSP.geometryMode&(G_ZBUFFER|G_LIGHTING|G_FOG))||!gradient::ShadeOnly(gDP.combine.mux)||
@@ -1305,7 +1350,7 @@ template<typename Params> gradient::Band GradientBackdrop(const Params&p,bool ca
  return gradient::ReadBand(p);
 }
 
-inline bool CloudOverscanEnabled(){const char*flag=std::getenv("RMG_XR_EXPERIMENTAL_CLOUD_OVERSCAN");return flag&&flag[0]=='1';}
+inline bool CloudOverscanEnabled(){const char*flag=::rmgxr::frame_environment::Get(::rmgxr::frame_environment::Key::CLOUD_OVERSCAN);return flag&&flag[0]=='1';}
 inline bool SkySpriteState(bool textured){
  if(gSharedPhase.world||!gSharedPhase.sky||!SharedCandidate()||!PixelUI()||!GenericUiTarget()||!textured||gDP.otherMode.cycleType>G_CYC_2CYCLE||(gSP.geometryMode&(G_ZBUFFER|G_LIGHTING|G_FOG)))return false;
  const auto*tile=gSP.textureTile[0];return !tile||(tile->textureMode!=TEXTUREMODE_FRAMEBUFFER&&tile->textureMode!=TEXTUREMODE_FRAMEBUFFER_BG);
@@ -2372,6 +2417,28 @@ template<typename Params> bool PresentationIconUI(const Params&p,bool lle=false)
   const float x=v.x/v.w,y=v.y/v.w;x0=std::min(x0,x);x1=std::max(x1,x);y0=std::min(y0,y);y1=std::max(y1,y);w0=std::min(w0,v.w);w1=std::max(w1,v.w);
  }
  return x0>=-1.05f&&x1<=1.05f&&y0>=-1.05f&&y1<=1.05f&&x1-x0<=.25f&&y1-y0<=.25f&&w1<=w0*1.15f;
+}
+template<typename Params> bool DK64CounterUI(const Params& p,bool lle){
+    if(lle || gDP.otherMode._u64!=0x00892c0f00504240ULL ||
+       gSP.geometryMode!=0x00200004U || !gSP.texture.on || !SharedCandidate() ||
+       !GenericUiTarget() || !p.vertices || !HEADER || gSP.matrix.modelViewi>=32 ||
+       gSP.matrix.rmgxrForcedCombined || gSP.matrix.rmgxrDmaMatrix[gSP.matrix.modelViewi])return false;
+    if((p.elements?p.elementsCount:p.verticesCount)!=6 ||
+       (p.elements && unsigned(p.elementsType)!=0x1401U && unsigned(p.elementsType)!=0x1403U))return false;
+    std::uint32_t hi=0,lo=0;
+    std::memcpy(&hi,HEADER+0x10,4);std::memcpy(&lo,HEADER+0x14,4);
+    if(!dk64_counter::Camera((std::uint64_t(hi)<<32)|lo,VI.width,VI.height,
+        gSP.viewport.vscale[0],gSP.viewport.vscale[1],gSP.viewport.vtrans[0],gSP.viewport.vtrans[1],
+        gDP.scissor.ulx,gDP.scissor.uly,gDP.scissor.lrx,gDP.scissor.lry,
+        &gSP.matrix.projection[0][0],&gSP.matrix.modelView[gSP.matrix.modelViewi][0][0]))return false;
+    for(unsigned i=0;i<6;++i){
+        const unsigned j=!p.elements?i:unsigned(p.elementsType)==0x1401U?
+            static_cast<const u8*>(p.elements)[i]:static_cast<const u16*>(p.elements)[i];
+        if(j>=p.verticesCount)return false;
+        const auto&v=p.vertices[j];
+        if(v.modify || v.w!=1.f || !(std::abs(v.z)<.001f && std::abs(v.x)<1.5f && std::abs(v.y)<1.5f))return false;
+    }
+    return true;
 }
 template<typename Params> bool HudTriangles(const Params& p,bool lle=false){
     ObservePixelHudCanvas(p);

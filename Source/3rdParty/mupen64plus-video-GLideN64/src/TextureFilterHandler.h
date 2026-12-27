@@ -12,6 +12,7 @@ public:
 	void init();
 	void shutdown();
 	void dumpcache();
+	void ensureHiresInitialized();
 	bool hasHiresTextures() const;
 	bool isInited() const { return m_inited != 0; }
 	bool optionsChanged() const { return _getConfigOptions() != m_options; }

@@ -276,6 +276,7 @@ inline void DestroyFlatRepeat();
 inline void ResetVisitedBoard();
 
 inline void DestroySharedPanorama();
+inline void DestroySkySurround();
 inline void DestroyEnvironmentCanvas();
 inline void DestroyProjectiveSky();
 inline void DestroyCylindricalCap();
@@ -385,7 +386,7 @@ inline void DestroyTargets()
     ::rmgxr::telephoto::framing.Reset();::rmgxr::telephoto::ground.Reset();::rmgxr::telephoto::sceneFocus.Reset();gOffsetSky.Reset();gEnvironmentMeshes.Reset();gCylindricalSky.Reset();ResetCylindricalCapFrame();gEnvironmentDraw=false;gEnvironmentDmaDraw=false;
     ::rmgxr::frame_base::current.Reset();
     frame_environment::Local().Reset();
-    ResetVisitedBoard();DestroyFlatRepeat();DestroyRasterPanorama();DestroySharedPanorama();DestroyEnvironmentCanvas();
+    ResetVisitedBoard();DestroyFlatRepeat();DestroyRasterPanorama();DestroySharedPanorama();DestroySkySurround();DestroyEnvironmentCanvas();
 
     gSourceSurround.Reset(); gPureRasterMenu=gPresentedResidentTitleCard=gPresentedPaperStart=gPresentedPaperPause=false;gMrRasterMenu={};overlay::gRetainedMenu.Reset();overlay::gRasterTextMenu.Reset();
     overlay::FinishScreenObjectFrame();overlay::gSharedPhase.Reset();::rmgxr::frame_base::current.Reset();ResetSharedLens();camera::gForcedProjection.EndFrame();
@@ -451,7 +452,7 @@ inline bool EnsureTargets(bool hud=false)
         ApplySceneCameraPolicy(frame.gameCameraLock);ApplyBackdropPolicy(frame);
         gMixedRealityKeyRgb=frame.mixedRealityKeyRgb;
         gManualPlaneDistance=frame.manualPlaneDistance;gManualPlaneWidth=frame.manualPlaneWidth;gManualGameUnits=frame.manualGameUnitsPerMetre;
-        ::rmgxr::backdrop_screen::Set(frame.backgroundScreen!=0,frame.clipFromBackground,frame.backgroundCopies,frame.backgroundParallax);
+        ::rmgxr::backdrop_screen::Set(frame.backgroundScreen!=0,frame.clipFromBackground,frame.backgroundCopies,frame.backgroundParallax,frame.backgroundAngularScaleX,frame.backgroundAngularScaleY);
         std::copy(frame.headPositionGame,frame.headPositionGame+3,gHeadPositionGame.begin());
         if(hud){gHudFramebuffer=frame.hudFramebuffer;gHudWidth=frame.hudWidth;gHudHeight=frame.hudHeight;ResetSourceEpochHud();return true;}
         gNativeCamera = frame.nativeCamera != 0;

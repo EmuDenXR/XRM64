@@ -20,6 +20,8 @@ inline void ApplyPortableRendererDefaults(const QString& executableDirectory)
         "RMG_XR_EXPERIMENTAL_FLAT_REPEAT", "RMG_XR_EXPERIMENTAL_DEPTH_VOLUMES",
         "RMG_XR_SOURCE_FRAME_COMPLETE", "RMG_XR_EXPERIMENTAL_SOURCE_EPOCH",
         "RMG_XR_PAPER_WORLD_CULL",
+        // Membership also requires the DK64 ROM header and observed sky pass.
+        "RMG_XR_DK64_SKY_WORLD",
         "RMG_XR_ASYNC_CLOCK",
     };
     constexpr const char* disabled[] = {

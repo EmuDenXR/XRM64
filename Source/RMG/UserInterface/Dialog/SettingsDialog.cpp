@@ -162,7 +162,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, QString file) : QDialog(parent)
     xrSettingsTabs->addTab(vrScrollArea,tr("VR Settings"));
     vrFixesWidget=new Widget::VRFixesWidget(gameSection,showGameSettings?QString::fromStdString(currentGameSettings.GoodName):QString(),xrSettingsTabs);
     vrFixesWidget->setObjectName("xrFixesPage");
-    xrSettingsTabs->addTab(vrFixesWidget,tr("VR Fixes"));
+    xrSettingsTabs->addTab(vrFixesWidget,tr("Culling && Fixes"));
     xrSettingsTabs->addTab(xrMixedRealityPage,tr("Mixed Reality"));
 #ifdef RMG_XR
     auto* hunterPage = new QScrollArea(xrSettingsTabs);
@@ -2422,7 +2422,7 @@ void SettingsDialog::saveVRSettings(void)
     CoreSettingsSetValue(SettingsID::GUI_XR_QuestControllers,xrQuestControllers->isChecked());
     CoreSettingsSetValue(SettingsID::GUI_XR_MRKeyRgb,xrMrKeyRgb);
     CoreSettingsSetValue(SettingsID::GUI_XR_DesktopDisplay,xrDesktopDisplay->currentData().toInt());
-    if(vrFixesWidget) vrFixesWidget->Save();
+    if(showGameSettings && vrFixesWidget) vrFixesWidget->SaveForGame(gameSection);
     syncQuestSizing();
     if(xrGameProfileMode&&!xrUseGameProfile->isChecked()){
         CoreSettingsSetValue(SettingsID::GUI_XR_UseGameProfile,RMGVRSettings::ProfileSection(gameSection),false);
@@ -2507,6 +2507,7 @@ bool SettingsDialog::writeVRValues(bool toGame,bool saveMode){
 bool SettingsDialog::saveCurrentVRToGame(){
     syncQuestSizing();
     if(!showGameSettings||gameSection.empty())return false;
+    if(vrFixesWidget) vrFixesWidget->SaveForGame(gameSection);
     const auto section=RMGVRSettings::ProfileSection(gameSection);
     if(!writeVRValues(true)||!CoreSettingsSetValue(SettingsID::GUI_XR_GameProfileSaved,section,true)||
        !CoreSettingsSetValue(SettingsID::GUI_XR_UseGameProfile,section,true)||!CoreSettingsSave()){

@@ -132,6 +132,7 @@ namespace opengl {
 	{
 	public:
 		void bind(graphics::Parameter _tmuIndex, graphics::Parameter _target, graphics::ObjectHandle _name);
+		void invalidate(graphics::ObjectHandle _name) { if (m_p2 == _name) reset(); }
 	};
 
 	class CachedCullFace : public Cached1<graphics::Parameter>

@@ -1,4 +1,5 @@
 #pragma once
+#include "RMGXRFrameEnvironment.h"
 #include "RMGXRNativeCameraMath.h"
 #include "RMGXRViewPlaneEvidence.h"
 #include <cstdlib>
@@ -17,7 +18,7 @@ inline float RuntimeFocus() {
 }
 struct Plan {float focus=0,shift=0,shiftX=0,shiftY=0;camera::Matrix plane{};};
 // Explicit measured-surface trial: no game ID and no guessed cutscene depth.
-inline bool SceneSurfaceEnabled(){const char*p=std::getenv("RMG_XR_EXPERIMENTAL_SCENE_SURFACE");return p&&p[0]=='1';}
+inline bool SceneSurfaceEnabled(){const char*p=::rmgxr::frame_environment::Get(::rmgxr::frame_environment::Key::SCENE_SURFACE);return p&&p[0]=='1';}
 inline bool PerspectiveSurfaceLens(const camera::Matrix&inverse){
  for(float v:inverse)if(!std::isfinite(v))return false;
  for(unsigned i:{1U,2U,3U,4U,6U,7U,8U,9U,10U})if(inverse[i]!=0)return false;

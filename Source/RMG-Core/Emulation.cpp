@@ -164,7 +164,7 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
 
     CoreRomSettings vrRomSettings;
     if (!CoreGetCurrentRomSettings(vrRomSettings)) { CoreCloseRom(); return false; }
-    RMGVRFixes::Session vrFixes(vrRomSettings.MD5, netplay || RMGVRSettings::Int(SettingsID::GUI_XR_Mode)!=2, [&](SettingsID setting) {
+    RMGVRFixes::Session vrFixes(vrRomSettings.MD5, !RMGVRSettings::GameFixesAtLaunch(netplay), [&](SettingsID setting) {
         return CoreSettingsGetBoolValue(setting, RMGVRSettings::ProfileSection(vrRomSettings.MD5));
     });
 

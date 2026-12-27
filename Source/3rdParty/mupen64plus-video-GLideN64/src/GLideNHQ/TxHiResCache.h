@@ -42,7 +42,7 @@ private:
 	  resNotFound,
 	  resError
   };
-  LoadResult _loadHiResTextures(const wchar_t * dir_path, boolean replace);
+  LoadResult _loadHiResTextures(const wchar_t * dir_path, boolean replace, bool& clearPending);
   boolean _HiResTexPackPathExists() const;
 	tx_wstring _getFileName() const override;
 	int _getConfig() const override;

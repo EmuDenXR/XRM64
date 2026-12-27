@@ -58,10 +58,15 @@ cpu.extend(['screen_object_plane', 'screen_object_dense', 'screen_object_transit
 flags = []
 gpu.append('native_shade_gpu')
 gpu.append('cold_flat_vr_gpu')
+gpu.append('dk64_angular_sky_gpu')
+gpu.append('dk64_sky_shade_gpu')
 cpu.append('planning_canvas')
 cpu.append('raster_dot_coverage')
 cpu.append('game_camera_zoom')
 cpu.append('frame_exchange')
+cpu.append('dk64_isles')
+cpu.append('dk64_distance')
+cpu.extend(['dk64_motion','dk64_counter','dk64_patrol','dk64_encounter','dk64_caves','dk64_bats','dk64_vine_ranges'])
 cpu.extend([
     'clipped_menu', 'color_canvas_menu', 'early_depth_ui', 'exact_aux_readback',
     'late_depth_image', 'late_ortho_panel', 'ordinary_raster_canvas', 'ortho_menu_model',

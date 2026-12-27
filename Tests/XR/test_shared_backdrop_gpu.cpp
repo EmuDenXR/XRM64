@@ -113,6 +113,8 @@ uint64_t SharedRomKey(){return 0;}
 #define glBlendFuncSeparate gpu->glBlendFuncSeparate
 #define glBlendEquationSeparate gpu->glBlendEquationSeparate
 #include "NativeStableClouds.inl"
+namespace inspector=rmgxr::inspector;
+#include "RMGXRStereoWindow.h"
 #include "NativeSharedBackdrop.inl"
 namespace manual_draw=rmgxr::manual_draw;
 float gManualPlaneDistance=2.5f,gManualPlaneWidth=2.f,gManualGameUnits=100.f;

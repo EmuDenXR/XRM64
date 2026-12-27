@@ -127,6 +127,17 @@ void TextureFilterHandler::init()
 
 }
 
+// Called on the serialized graphics/VI thread after switching HD textures on.
+// Reuse the loaded pack across toggles; initialize it only when it was not
+// configured at startup (or when a previous pack load failed).
+void TextureFilterHandler::ensureHiresInitialized()
+{
+	if (isInited() && (m_options & HIRESTEXTURES_MASK) && hasHiresTextures())
+		return;
+	shutdown();
+	init();
+}
+
 bool TextureFilterHandler::hasHiresTextures() const
 {
  return isInited() && txfilter_has_hires();

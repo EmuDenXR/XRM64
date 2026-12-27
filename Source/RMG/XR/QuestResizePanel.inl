@@ -73,11 +73,13 @@ bool PrepareQuestResizePanel(XrCompositionLayerQuad&quad,unsigned reservedLayers
  gl->glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&pbo);gl->glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);gl->glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row);gl->glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skipRows);gl->glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skipPixels);
  gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);gl->glPixelStorei(GL_UNPACK_ALIGNMENT,4);gl->glPixelStorei(GL_UNPACK_ROW_LENGTH,0);gl->glPixelStorei(GL_UNPACK_SKIP_ROWS,0);gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
  gl->glBindTexture(GL_TEXTURE_2D,panelImage);gl->glTexSubImage2D(GL_TEXTURE_2D,0,0,0,768,192,GL_RGBA,GL_UNSIGNED_BYTE,image.constBits());
- gl->glBindTexture(GL_TEXTURE_2D,texture);gl->glActiveTexture(active);gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,pbo);gl->glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);gl->glPixelStorei(GL_UNPACK_ROW_LENGTH,row);gl->glPixelStorei(GL_UNPACK_SKIP_ROWS,skipRows);gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS,skipPixels);gl->glFlush();
+ gl->glBindTexture(GL_TEXTURE_2D,texture);gl->glActiveTexture(active);gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,pbo);gl->glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);gl->glPixelStorei(GL_UNPACK_ROW_LENGTH,row);gl->glPixelStorei(GL_UNPACK_SKIP_ROWS,skipRows);gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS,skipPixels);
 #ifdef RMG_XR_ASYNC_PRESENTER
  if(!xrPresenter.Enabled())
 #endif
  {
+  // Async panel publication flushes after placing its ready fence.
+  gl->glFlush();
   XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};if(xrReleaseSwapchainImage(resizeSwapchain,&release)!=XR_SUCCESS)return fail();
  }
  quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;quad.space=viewSpace;quad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;

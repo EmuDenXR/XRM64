@@ -12,8 +12,13 @@ struct WorldAimSurface {
  static bool Inside(const Triangle&t,float a,float b,float c){
   // Screen barycentrics may be negative when an authored triangle crosses W=0.
   // Recover the original affine barycentrics before testing its visible part.
-  const float reciprocal=a/t.w[0]+b/t.w[1]+c/t.w[2];
-  return std::isfinite(reciprocal)&&reciprocal>0&&a/t.w[0]>=0&&b/t.w[1]>=0&&c/t.w[2]>=0;
+  // Reject outside samples as soon as one affine weight is negative.
+  // Test after dividing by W so triangles crossing the near plane still work.
+  const float wa=a/t.w[0];if(wa<0)return false;
+  const float wb=b/t.w[1];if(wb<0)return false;
+  const float wc=c/t.w[2];if(wc<0)return false;
+  const float reciprocal=wa+wb+wc;
+  return std::isfinite(reciprocal)&&reciprocal>0;
  }
  void Reset(){count=0;overflow=false;view={};}
  template<class Params>void Observe(const View&v,const Params&p,const std::array<camera::Matrix,2>&native,bool fullRaster=false){

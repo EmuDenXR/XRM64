@@ -39,12 +39,16 @@ using namespace std;
 
 RSPInfo		RSP;
 
-static
-void _ProcessDList()
+template<bool CheckBanjoAnchors>
+static void ProcessDListCommands()
 {
-    BanjoPrepare();BanjoWaterPrepare();BanjoLevelPrepare();
 	while (!RSP.halt) {
-        BanjoAtAnchor();BanjoWaterAtAnchor();BanjoLevelAtAnchor();
+        if constexpr (CheckBanjoAnchors) {
+            // Anchor matching and pending matrix binds only inspect the root.
+            if (RSP.PCi==0) {
+                BanjoAtAnchor();BanjoWaterAtAnchor();BanjoLevelAtAnchor();
+            }
+        }
 		if ((RSP.PC[RSP.PCi] + 8) > RDRAMSize) {
 #ifdef DEBUG_DUMP
 			if ((config.debug.dumpMode & DEBUG_DETAIL) != 0)
@@ -74,6 +78,21 @@ void _ProcessDList()
 		GBI.cmd[RSP.cmd](RSP.w0, RSP.w1);
 		RSP_CheckDLCounter();
 	}
+}
+
+static void _ProcessDList()
+{
+    if (!rmgxr::banjo_map::TaskEligible(RSP.romname, GBI.getMicrocodeType()==F3DEX)) {
+        ProcessDListCommands<false>();
+        return;
+    }
+    BanjoPrepare();BanjoWaterPrepare();BanjoLevelPrepare();
+    if (rmgxr::banjo_map::HasAnchors(rmgxr::banjo_map::current,
+            rmgxr::banjo_water::current, rmgxr::banjo_levels::current))
+        ProcessDListCommands<true>();
+    else
+        ProcessDListCommands<false>();
+    // Includes a halted stream or an invalid PC, also for a rejected plan.
     BanjoFinish();BanjoWaterFinish();BanjoLevelFinish();
 }
 

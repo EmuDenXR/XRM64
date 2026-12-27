@@ -150,7 +150,7 @@ HunterControlDialog::HunterControlDialog(QWidget* parent,bool embed)
     rootLayout->addWidget(connectionLabel);
     tabs=new QTabWidget(this);tabs->setObjectName("hunterTabs");rootLayout->addWidget(tabs,1);
     auto* livePage=new QWidget(tabs);auto* liveLayout=new QVBoxLayout(livePage);
-    tabs->addTab(livePage,tr("Find & adjust"));
+    tabs->addTab(livePage,tr("Find && adjust"));
     const auto profileDirectory=(CoreGetUserDataDirectory()/"RMG-XR"/"HunterProfiles").u8string();
     profileEditor=new HunterProfileEditor(QString::fromUtf8(reinterpret_cast<const char*>(profileDirectory.data()),qsizetype(profileDirectory.size())),tabs);
     profileEditor->previewActive=[this](const rmgxr::hunter_profile::Profile&draft,bool dirty){
