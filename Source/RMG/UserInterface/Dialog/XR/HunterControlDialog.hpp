@@ -73,7 +73,7 @@ private:
     void rebuildTable(const RMGXRHunterState& state);
     QString currentPluginDescription() const;
     void filterTable();
-    void syncDocumentControls();
+    void syncDocumentControls(bool syncPlacement = true);
     void stopPreview();
     void showOfflineProfile();
     bool offlineProfile = false;

@@ -24,11 +24,17 @@ fixture = r'''
 #include <vector>
 #include "TinyCopyProbe.h"
 #include "RMGXRDK64PhotoDepth.h"
+#include "RMGXRTooieReadback.h"
+#include "RMGXRPerfTiming.h"
 std::uint8_t header[64]{}, *HEADER = header;
 using u32=uint32_t;
 std::uint8_t ram[0x800000]{},*RDRAM=ram;u32 RDRAMSize=sizeof(ram)-1;
 namespace Config { enum {ctDisable=0,ctSync=1,cdDisable=0}; }
-struct { struct {int copyAuxToRDRAM=0,copyToRDRAM=1,copyDepthToRDRAM=1;} frameBufferEmulation; struct{unsigned hacks=0;}generalEmulation; } config;
+struct {
+ struct {int copyAuxToRDRAM=0,copyToRDRAM=1,copyDepthToRDRAM=1;} frameBufferEmulation;
+ struct {unsigned hacks=0;} generalEmulation;
+ struct {bool threadedVideo=false;} video;
+} config;
 constexpr unsigned hack_subscreen=64;
 struct {struct{u32 address=0;}colorImage;}gDP;
 struct {bool LLE=false;}RSP;
@@ -37,7 +43,11 @@ unsigned failures=0; bool pending=true,alive=true;int pixels=0,readPixelsValue=-
 unsigned flushes=0,interrupts=0,colorCopies=0,depthCopies=0,auxCopies=0;
 std::vector<int> events;
 void check(bool ok){if(!ok)++failures;}
-struct FrameBuffer{void copyDepthTexture(){check(!pending);events.push_back(5);}bool isAuxiliary(){return false;}}buffer;
+struct FrameBuffer{
+ u32 m_startAddress=0, m_width=320, m_height=240, m_size=2;
+ void copyDepthTexture(){check(!pending);events.push_back(5);}
+ bool isAuxiliary(){return false;}
+}buffer;
 struct Buffers{
  void copyAux(){check(alive&&!pending);readPixelsValue=pixels;++auxCopies;events.push_back(2);}
  void removeAux(){check(!pending);alive=false;events.push_back(3);}
@@ -47,9 +57,13 @@ struct Buffers{
 Buffers&frameBufferList(){return buffers;}
 struct Drawer{void flush(){check(alive);pending=false;pixels=42;++flushes;events.push_back(0);}
  void dropRenderState(){check(!pending);events.push_back(1);}}drawer;
-struct Window{Drawer&getDrawer(){return drawer;}}window;
+struct Window{Drawer&getDrawer(){return drawer;}u32 getBuffersSwapCount() const{return 42;}}window;
 Window&dwnd(){return window;}
-void FrameBuffer_CopyToRDRAM(u32,bool sync){check(!pending&&sync);++colorCopies;events.push_back(6);}
+void FrameBuffer_CopyToRDRAM(u32,bool sync){
+ check(!pending&&sync);
+ check(!rmgxr::tooie_readback::request.address);
+ ++colorCopies;events.push_back(6);
+}
 void FrameBuffer_CopyDepthBuffer(u32){check(!pending);++depthCopies;events.push_back(7);}
 u32 mi=0,dpc=0xffffffff;
 struct{u32*MI_INTR=&mi;u32*DPC_STATUS=&dpc;}REG;
@@ -64,7 +78,12 @@ int main(){
  reset();gDPFullSync();
  check(readPixelsValue==42);check(events==std::vector<int>({0,1,2,3,4,8}));
  config.frameBufferEmulation.copyAuxToRDRAM=0;RSP.LLE=true;
+ // An unrelated automatic copy must not inherit or replace an outer request.
+ auto& request=rmgxr::tooie_readback::request;
+ request={3916928,40};
  reset();gDPFullSync();
+ check(request.address==3916928 && request.frame==40);
+ request={};
  check(events==std::vector<int>({0,1,4,5,6,7,8}));
  FBInfo::fbInfo.supported=true;
  reset();gDPFullSync();

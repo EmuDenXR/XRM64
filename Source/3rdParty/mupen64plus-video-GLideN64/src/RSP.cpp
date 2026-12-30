@@ -24,6 +24,7 @@
 #include "GraphicsDrawer.h"
 #include "RMGXRNativeClipPolicy.h"
 #include "RMGXRBanjoStaticMap.h"
+#include "RMGXRBanjoDraw.h"
 #include <cstdlib>
 #include <chrono>
 #include "BanjoStaticMapRuntime.inl"
@@ -83,10 +84,16 @@ static void ProcessDListCommands()
 
 static void _ProcessDList()
 {
+    // A game can resume the RSP many times between publishes. Only the
+    // policy is frame-scoped. Borrowed buffers remain strictly task-local.
+    if (!config.video.threadedVideo) rmgxr::frame_environment::Local().Activate();
+    rmgxr::stereo_draw::Task stereoTask(RSP.romname, HEADER, config.video.threadedVideo);
     if (!rmgxr::banjo_map::TaskEligible(RSP.romname, GBI.getMicrocodeType()==F3DEX)) {
         ProcessDListCommands<false>();
         return;
     }
+    const auto readMode=rmgxr::banjo_map::readLiveMode;
+    rmgxr::banjo_map::liveMode=readMode ? readMode() : -1;
     BanjoPrepare();BanjoWaterPrepare();BanjoLevelPrepare();
     if (rmgxr::banjo_map::HasAnchors(rmgxr::banjo_map::current,
             rmgxr::banjo_water::current, rmgxr::banjo_levels::current))

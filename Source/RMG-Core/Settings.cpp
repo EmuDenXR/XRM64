@@ -172,6 +172,14 @@ static l_Setting get_setting(SettingsID settingId)
     case SettingsID::GUI_XR_PaperBattleOptions: setting={"","PaperBattleOptions",std::string{}}; break;
     case SettingsID::GUI_XR_HideSky: setting={"","HideSky",false}; break;
     case SettingsID::GUI_XR_PaperBattleLayout: setting={"","PaperBattleLayout",std::string{}}; break;
+    // Only supported Banjo revisions read this key at launch. A saved 0
+    // explicitly selects the original timing and must survive upgrades.
+    case SettingsID::GUI_XR_GameFPS: setting={"","GameFPS",60}; break;
+    case SettingsID::GUI_XR_InterpolationFPS: setting={"","InterpolationFPS",0}; break;
+    case SettingsID::GUI_XR_PerformanceOverlay: setting={"","PerformanceOverlay",0}; break;
+    case SettingsID::GUI_XR_BKScenes: setting={"","BKScenes",0}; break;
+    // Tooie previously included supported scenes whenever Game FPS was active.
+    case SettingsID::GUI_XR_BTScenes: setting={"","BTScenes",1}; break;
     case SettingsID::GUI_XR_UseGameProfile: setting={SETTING_SECTION_XR,"UseGameVRProfile",false}; break;
     case SettingsID::GUI_XR_FixWorldVisibility: setting={SETTING_SECTION_XR,"VRFixWorldVisibility",true}; break;
     case SettingsID::GUI_XR_FixBanjoNoBudget: setting={SETTING_SECTION_XR,"VRFixBanjoNoBudget",false}; break;

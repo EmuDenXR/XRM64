@@ -152,6 +152,7 @@ GLint UniformLocation(GLint program,uniform_locations::Slot slot){return uniform
 int main(int argc,char**argv){
  _putenv_s("RMG_XR_DIRECT_EYES","1");_putenv_s("RMG_XR_OPENXR_STEREO_WINDOW","1");
  QGuiApplication app(argc,argv);QSurfaceFormat fmt;fmt.setVersion(3,3);fmt.setProfile(QSurfaceFormat::CoreProfile);QOffscreenSurface surface;surface.setFormat(fmt);surface.create();QOpenGLContext ctx;ctx.setFormat(fmt);assert(ctx.create()&&ctx.makeCurrent(&surface));gpu=ctx.extraFunctions();gpu->initializeOpenGLFunctions();
+ gDP.colorImage.size=G_IM_SIZ_16b;
  VI.width=320;VI.height=240;gDP.scissor.ulx=0;gDP.scissor.uly=24;gDP.scissor.lrx=320;gDP.scissor.lry=216;
  const float p[]={4.69828606f,-2.52427411f,-.647471786f,-.647155762f,0,8.10828209f,-.403135598f,-.402938843f,-4.69828606f,-2.52427411f,-.647471786f,-.647155762f,0,0,79.9357681f,81.8962708f};std::copy(p,p+16,&gSP.matrix.projection[0][0]);
  QOpenGLShaderProgram shader;auto vs=rmgxr::DirectProjectionVertex("#version 330 core\nlayout(location=0)in vec4 aRectPosition;void main(){gl_Position=aRectPosition;}");auto fs=rmgxr::DirectProjectionFragment("#version 330 core\nuniform vec4 colour;out vec4 fragColor;\nfloat writeDepth();\nvoid main(){fragColor=colour;gl_FragDepth=writeDepth();}\nfloat writeDepth(){return gl_FragCoord.z;}\n");assert(shader.addShaderFromSourceCode(QOpenGLShader::Vertex,vs.c_str()));assert(shader.addShaderFromSourceCode(QOpenGLShader::Fragment,fs.c_str()));assert(shader.link()&&shader.bind());
@@ -294,6 +295,42 @@ int main(int argc,char**argv){
   }
  }
  gDP.scissor.ulx=0;gDP.scissor.lrx=320;
+ // Banjo-Tooie frame 15634: after painting the world, draws 40-81
+ // clear and fill an 8-bit mask with the same width as the main image.
+ // Draws 82-83 sample it on the display target. Only those consumers
+ // can paint over the scene in the eyes.
+ VI.width=gDP.colorImage.width=304;VI.height=228;
+ gDP.scissor.lrx=304;gDP.scissor.lry=228;
+ for(unsigned size:{G_IM_SIZ_16b,G_IM_SIZ_32b}){
+  clear();gpu->glDisable(GL_DEPTH_TEST);
+  for(auto& m:gDirectProjection){m={};m[0]=m[5]=.65f;m[15]=1;}
+  const auto paint=[&](unsigned bits,float radius,QVector4D colour,bool world){
+   gDP.colorImage.size=bits;
+   const float v[]={-radius,-radius,0,1,radius,-radius,0,1,-radius,radius,0,1,radius,radius,0,1};
+   gpu->glBufferData(GL_ARRAY_BUFFER,sizeof(v),v,GL_STATIC_DRAW);
+   shader.setUniformValue("colour",colour);
+   unsigned calls=0;
+   assert(DispatchStereoWindow(shader.programId(),[&]{
+    ++calls;gpu->glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+   },true,0,gDP.colorImage.width==VI.width,false,world));
+   return calls;
+  };
+  assert(paint(size,1,{0,1,0,1},true)==3);
+  const auto left=read(fbo[0]),right=read(fbo[1]);
+  const auto centre=((kEyeHeight/2)*kEyeWidth+kEyeWidth/2)*4;
+  assert(left[centre+1]==255 && right[centre+1]==255);
+  const auto before=gDirectPairs;
+  assert(paint(G_IM_SIZ_8b,1,{1,1,1,1},false)==1);
+  assert(read(fbo[2])[centre]==255);
+  assert(paint(G_IM_SIZ_8b,.2f,{0,0,0,1},true)==1);
+  assert(read(fbo[2])[centre]==0);
+  assert(gDirectPairs==before && left==read(fbo[0]) && right==read(fbo[1]));
+  assert(paint(size,.2f,{1,0,0,1},false)==3);
+  for(auto f:gEyeFramebuffers[0]){
+   const auto pixels=read(f);
+   assert(pixels[centre]==255 && pixels[centre+4*24+1]==255);
+  }
+ }
  // Expansion, auxiliary/copy producers and the clipped source pass have
  // distinct ownership. No independent native/HUD fallback after dispatch.
  for(unsigned route=0;route<3;++route)for(unsigned role=0;role<3;++role){

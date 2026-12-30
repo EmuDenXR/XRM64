@@ -27,6 +27,9 @@
 #include "3rdParty/mupen64plus-video-GLideN64/src/RMGXRHunterAPI.h"
 
 #include <RMG-Core/Callback.hpp>
+#include <RMG-Core/Emulation.hpp>
+#include <RMG-Core/Netplay.hpp>
+#include <RMG-Core/VRFixes.hpp>
 #include <RMG-Core/Settings.hpp>
 
 
@@ -59,6 +62,7 @@
 #include "QuestControllerActions.hpp"
 #include "QuestBindingStorage.hpp"
 #include "QuestResize.hpp"
+#include "FrameMeter.hpp"
 #include "QuestGameProfile.hpp"
 #include <memory>
 #include "PaperBattleLayout.hpp"
@@ -134,6 +138,9 @@ std::atomic<int> g_liveStereoWindow{0};std::atomic<float> g_liveStereoWindowDept
 std::atomic<int> g_liveBackgroundEnabled{0},g_liveBackgroundPlacement{1},g_liveBackgroundCopies{0};
 std::atomic<float> g_liveBackgroundWidth{20.f},g_liveBackgroundHeight{15.f},g_liveBackgroundDistance{20.f},g_liveBackgroundX{0.f},g_liveBackgroundY{0.f},g_liveBackgroundParallax{1.f};
 std::atomic<int> g_liveHudPlacement{1};
+// The rendering thread only needs the level. Retain a session generation
+// so cancelling an old desktop dialog cannot restore another game's overlay.
+std::atomic<int> g_performanceOverlay{0};
 std::atomic<int> g_liveGameCameraLock{0};
 std::atomic<float> g_liveWorldScale{1},g_liveWorldX{0},g_liveWorldY{0},g_liveWorldDepth{0},g_liveWorldYaw{0},g_liveWorldPitch{0},g_liveWorldRoll{0};
 std::atomic<float> g_liveHudWidth{2.0f},g_liveHudDistance{2.5f},g_liveHudOffsetX{0.f},g_liveHudOffsetY{.15f};
@@ -285,6 +292,17 @@ Matrix4 ViewFromPose(const XrPosef& pose)
 namespace XR
 {
 bool GetQuestSizing(QuestSizing& out){std::lock_guard<std::mutex>lock(g_questSizingMutex);out=g_questSizing;return out.revision!=0;}
+int GetLivePerformanceOverlay(){
+    const int current=g_performanceOverlay.load();
+    return current&4 ? current&3 : -1;
+}
+int SetLivePerformanceOverlay(int level,int undoToken){
+    int current=g_performanceOverlay.load();
+    if(!(current&4) || level<0 || level>3 ||
+       (undoToken && ((undoToken^current)&~3)))return 0;
+    const int next=undoToken ? undoToken : ((current&~3)|level);
+    return g_performanceOverlay.compare_exchange_strong(current,next) ? current : 0;
+}
 bool GetLiveHudRotation(std::array<float,3>& out){
     std::lock_guard<std::mutex> lock(g_questSizingMutex);
     if(!g_liveHudRotationReady)return false;
@@ -3232,6 +3250,7 @@ void main()
                         return false;
                     }
                     sessionRunning = true;directWaitStopping=false;
+                    frameMeter={};uploadedLevel=0;
                     if(xrPresenter.Enabled()&&!xrPresenter.Start(session,blendMode,GLenum(resizeFormat)))
                         return false;
                     LogInfo(std::string("OpenXR session started (") + ModeName() + " mode).");
@@ -3283,8 +3302,10 @@ void main()
             ApplyQuickSettings(quickMenu.Cancel(true));
         }
         if((questResize.Target() || quickMenu.Active()) && directBattleScene==paperBattle.active){
+            const auto live=MenuOptions();
+            quickMenu.SyncPerformance(live.performance);
             ApplyQuickSettings(quickMenu.Step(questActions.Raw(),active && questResize.Target()!=0,
-                                              SceneOptions(),directSizing,directBattleScene));
+                                              live,directSizing,directBattleScene));
         }
         if(!active){questResize.Reset();questActions.SetEditing(false);std::lock_guard<std::mutex>lock(g_questSizingMutex);
             if(g_questSizing.revision&&g_questSizing.target){g_questSizing.target=0;g_questSizing.dragging=false;g_questSizing.revision=++questSizingRevision;}}
@@ -4000,6 +4021,14 @@ bool OpenXRContext::InitializeWithTiming(QOpenGLContext* openGLContext, QWindow*
             using namespace quest::battle_profile;
             auto& section=impl->gameProfileSection;
             section=RMGVRSettings::ProfileSection(game.MD5);
+            impl->performanceGame=game.MD5;
+            impl->readFrames=CoreFrameStatsReader();
+            int overlayLevel=0;
+            if(CoreSettingsKeyExists(section,"PerformanceOverlay"))
+                overlayLevel=std::clamp(CoreSettingsGetIntValue(SettingsID::GUI_XR_PerformanceOverlay,section),0,3);
+            if(qEnvironmentVariableIsSet("RMG_XR_SHOW_FPS"))
+                overlayLevel=std::clamp(qEnvironmentVariableIntValue("RMG_XR_SHOW_FPS"),0,3);
+            g_performanceOverlay.store((g_performanceOverlay.load()&~7)|4|overlayLevel);
             if(impl->directPaperMarioSupported && CoreSettingsKeyExists(section,OptionsKey)){
                 impl->paperBattle.hasOptions=DecodeOptions(
                     CoreSettingsGetStringValue(SettingsID::GUI_XR_PaperBattleOptions,section),impl->paperBattle.options);
@@ -4133,6 +4162,10 @@ void OpenXRContext::ResetLiveSettings(){
     impl->directBattleScene=false;
     impl->quickPosePending=false;
     impl->gameProfileSection.clear();
+    impl->performanceGame.clear();
+    impl->readFrames=nullptr;
+    g_performanceOverlay.store(((unsigned(g_performanceOverlay.load())+8u)&0x7ffffff8u));
+    impl->performanceUndo={};
     impl->pendingQuestSave.reset();
     g_quickSavedRevision=0;
     g_quickSettingsRevision=0;

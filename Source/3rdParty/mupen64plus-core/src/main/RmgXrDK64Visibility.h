@@ -592,6 +592,45 @@ static void dk64_offer(dk64_pick *choices,unsigned *used,unsigned cap,
     choices[k].score=score;
 }
 
+/* Two more already-loaded meshes and two general sprites, without
+ * enlarging any guest allocation or writing a new kind of saved range.
+ * Keep the original slots and all special Isles and foliage reservations.
+ * Restrict this supplement to known adventure rooms and validated lists. */
+enum { DK64_EXTRA_PROPS=2 };
+typedef struct { unsigned scene, ready, active, blocked; } dk64_prop_budget;
+static dk64_prop_budget dk64_extra_budget;
+
+static unsigned dk64_prop_reserve(dk64_prop_budget *state,uint32_t *ram,int mode,
+                                  unsigned used,int training)
+{
+    unsigned bridge=0;
+    const unsigned scene=ram[0x76a0a8/4];
+    if (!mode || state->scene!=scene) {
+        state->scene=scene;
+        state->ready=state->active=state->blocked=0;
+    }
+    if (!mode || state->blocked) return 0;
+    if (!used || (ram[0x750ab4/4]>>24)!=1u || (ram[0x7fbb60/4]&0x100002u) ||
+        !rmgxr_dk64_adventure_ready(ram,0x800000u) ||
+        (!training && (!dk64_buffer_pair(ram,3000u) ||
+         !(scene==72u ? dk64_caves_portals_ready(ram,mode) :
+           dk64_portal_scene(scene,ram[0x7f6c28/4],ram[0x7f6c20/4],&bridge))))) {
+        state->ready=state->active=0;
+        return 0;
+    }
+    /* A busy list releases the supplement immediately. Never oscillate
+     * near the boundary by re-admitting on the next smaller list. */
+    if (used>=(training ? 3900u : DK64_FIELD_ADMIT)) {
+        if (state->active) state->blocked=1;
+        state->active=state->ready=0;
+    } else if (!state->active) {
+        if (mode==DK64_ENABLED) state->active=1;
+        else if (used>=(training ? 3100u : 1500u)) state->ready=0;
+        else if (++state->ready>=24u) state->active=1;
+    }
+    return state->active ? DK64_EXTRA_PROPS : 0;
+}
+
 /* The game sorts each chunk's two render lists by camera distance. Match
  * a node back to the live prop, its model, its index and authored range.
  * No world-sector activation, simulation changes, partitions or particles.
@@ -611,7 +650,7 @@ static dk64_counts dk64_range_tick(uint32_t *ram,size_t size,int enable)
     enum { islesSlots=5, pickupSlots=4 };
     dk64_pick palms[islesSlots], pads[islesSlots], pickups[pickupSlots];
     unsigned np=0, nw=0, ng=0;
-    dk64_pick meshes[DK64_MESHES+2*islesSlots+pickupSlots], cards[DK64_GENERAL];
+    dk64_pick meshes[DK64_MESHES+DK64_EXTRA_PROPS+2*islesSlots+pickupSlots], cards[DK64_GENERAL+DK64_EXTRA_PROPS];
     struct { uint32_t *field; uint32_t original; } undo[DK64_QUEUE_MAX];
     uint32_t *chunks, *props, *cam;
     float eye[3]={0};
@@ -635,6 +674,7 @@ static dk64_counts dk64_range_tick(uint32_t *ram,size_t size,int enable)
             if (!(eye[i]>-65536.f && eye[i]<65536.f)) enable=0;
         }
     } else enable=0;
+    const unsigned reserve=dk64_prop_reserve(&dk64_extra_budget,ram,enable,commands,extended);
     const int isles=enable && normal && dk64_isles_route(ram,size,enable)==DK64_ISLES_PORTAL;
     out.cues=dk64_cues(ram,props,count,enable);
     for (i=0;i<cc;++i) {
@@ -719,9 +759,9 @@ static dk64_counts dk64_range_tick(uint32_t *ram,size_t size,int enable)
                     }
                     /* Keep canopy continuity even in dense scenes. */
                     if ((p[0x84/4]>>16)==0x6cu) d2*=0.30f;
-                    dk64_offer(meshes,&out.meshes,DK64_MESHES,&node[7],(goal<<16)|idx,d2);
+                    dk64_offer(meshes,&out.meshes,DK64_MESHES+reserve,&node[7],(goal<<16)|idx,d2);
                 } else {
-                    dk64_offer(cards,&out.cards,DK64_GENERAL,&node[7],(goal<<16)|idx,d2);
+                    dk64_offer(cards,&out.cards,DK64_GENERAL+reserve,&node[7],(goal<<16)|idx,d2);
                 }
             }
         }

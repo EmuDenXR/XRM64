@@ -24,6 +24,93 @@
 #include "Rom.hpp"
 
 #include "m64p/Api.hpp"
+#include <atomic>
+#include <mutex>
+
+CORE_EXPORT int CoreSetLiveVisibility(const std::string& md5, int mode, int undoToken)
+{
+    if (!m64p::Core.IsHooked() || md5.size()!=32) return 0;
+    using Fn=int (*)(const char*,int);
+    auto fn=reinterpret_cast<Fn>(CoreGetLibrarySymbol(m64p::Core.GetHandle(),
+        undoToken ? "RMGXR_RestoreLiveVisibility" : "RMGXR_SetLiveVisibility"));
+    return fn ? fn(md5.c_str(),undoToken ? undoToken : mode) : 0;
+}
+
+CORE_EXPORT int CoreLiveBKScenes()
+{
+    if (!m64p::Core.IsHooked()) return -1;
+    auto read=reinterpret_cast<int (*)()>(CoreGetLibrarySymbol(m64p::Core.GetHandle(),"RMGXR_LiveBKScenes"));
+    return read ? read() : -1;
+}
+
+CORE_EXPORT int CoreSetLiveBKScenes(const std::string& md5, int enabled, int undoToken)
+{
+    if (!m64p::Core.IsHooked() || !RMGVRFixes::SupportsGameFPS(md5)) return 0;
+    using Fn=int (*)(const char*,int);
+    auto fn=reinterpret_cast<Fn>(CoreGetLibrarySymbol(m64p::Core.GetHandle(),
+        undoToken ? "RMGXR_RestoreLiveBKScenes" : "RMGXR_SetLiveBKScenes"));
+    return fn ? fn(md5.c_str(),undoToken ? undoToken : enabled) : 0;
+}
+
+CORE_EXPORT int CoreSetLiveGameFPS(const std::string& md5, int rate, int undoToken)
+{
+    if (!m64p::Core.IsHooked() || !RMGVRFixes::SupportsGameFPS(md5) || !RMGVRFixes::ValidGameFPS(rate)) return 0;
+    using Fn=int (*)(const char*,int);
+    auto fn=reinterpret_cast<Fn>(CoreGetLibrarySymbol(m64p::Core.GetHandle(),
+        undoToken ? "RMGXR_RestoreLiveGameFPS" : "RMGXR_SetLiveGameFPS"));
+    return fn ? fn(md5.c_str(),undoToken ? undoToken : rate) : 0;
+}
+
+namespace {
+// The presenter needs only the rate. Session transitions and UI edits share
+// a lock so a delayed Cancel cannot affect a later launch of the same ROM.
+std::atomic<int> interpolationFPS{-2};
+std::mutex interpolationMutex;
+std::string interpolationGame;
+int interpolationEpoch=0;
+constexpr int interpolationRates[]={0,60,120,-1};
+
+struct InterpolationSession {
+    InterpolationSession(const std::string& md5,bool netplay,int rate) {
+        std::lock_guard lock(interpolationMutex);
+        const bool available=!netplay && RMGVRFixes::SupportsInterpolation(md5);
+        interpolationGame=available ? md5 : std::string{};
+        interpolationEpoch=interpolationEpoch==0x1fffffff ? 1 : interpolationEpoch+1;
+        interpolationFPS.store(available ? rate : -2,std::memory_order_relaxed);
+    }
+    ~InterpolationSession() {
+        std::lock_guard lock(interpolationMutex);
+        interpolationGame.clear();
+        interpolationFPS.store(-2,std::memory_order_relaxed);
+    }
+};
+}
+
+CORE_EXPORT rmgxr_read_frames CoreFrameStatsReader()
+{
+    return m64p::Core.IsHooked() ? reinterpret_cast<rmgxr_read_frames>(
+        CoreGetLibrarySymbol(m64p::Core.GetHandle(),"RMGXR_ReadFrameStatsV1")) : nullptr;
+}
+
+CORE_EXPORT int CoreLiveInterpolationFPS()
+{
+    return interpolationFPS.load(std::memory_order_relaxed);
+}
+
+CORE_EXPORT int CoreSetLiveInterpolationFPS(const std::string& md5,int rate,int undoToken)
+{
+    std::lock_guard lock(interpolationMutex);
+    if (md5.size()!=32 || md5!=interpolationGame) return 0;
+    if (undoToken) {
+        if (undoToken<0 || (undoToken>>2)!=interpolationEpoch) return 0;
+        rate=interpolationRates[undoToken&3];
+    }
+    if (rate!=0 && rate!=60 && rate!=120 && rate!=-1) return 0;
+    const int previous=interpolationFPS.exchange(rate,std::memory_order_relaxed);
+    for (int i=0;i<4;++i)
+        if (interpolationRates[i]==previous) return (interpolationEpoch<<2)|i;
+    return 0;
+}
 
 //
 // Local Functions
@@ -164,9 +251,14 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
 
     CoreRomSettings vrRomSettings;
     if (!CoreGetCurrentRomSettings(vrRomSettings)) { CoreCloseRom(); return false; }
-    RMGVRFixes::Session vrFixes(vrRomSettings.MD5, !RMGVRSettings::GameFixesAtLaunch(netplay), [&](SettingsID setting) {
-        return CoreSettingsGetBoolValue(setting, RMGVRSettings::ProfileSection(vrRomSettings.MD5));
+    const auto vrProfile=RMGVRSettings::ProfileSection(vrRomSettings.MD5);
+    const auto frameRates=RMGVRFixes::FrameRates::AtLaunch(vrRomSettings.MD5,netplay,[&](SettingsID setting) {
+        return CoreSettingsGetIntValue(setting,vrProfile);
     });
+    RMGVRFixes::Session vrFixes(vrRomSettings.MD5, !RMGVRSettings::GameFixesAtLaunch(netplay), [&](SettingsID setting) {
+        return CoreSettingsGetBoolValue(setting,vrProfile);
+    },frameRates);
+    InterpolationSession interpolationSession(vrRomSettings.MD5,netplay,frameRates.interpolation);
 
     if (!CoreApplyRomPluginSettings())
     {

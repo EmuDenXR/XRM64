@@ -7,7 +7,7 @@
 namespace rmgxr {
 // Wrap the existing generated entry point so ordinary desktop rendering keeps
 // its exact shader, while direct eyes use the host's actual runtime projection.
-inline std::string DirectProjectionVertex(std::string source) {
+inline std::string DirectProjectionVertex(std::string source, bool layered=false) {
     const char* enabled=std::getenv("RMG_XR_DIRECT_EYES");
     if(!enabled||enabled[0]!='1')return source;
     const auto main=source.find("void main(");
@@ -170,6 +170,25 @@ void main() {
         const auto entry=source.find("void main()");source.replace(entry,11,"void rmgxrProjectedMain()");
         source.insert(source.find("void rmgxrOriginalMain"),"vec4 rmgxrWorkingPosition;\n");
         source+="\nvoid main(){rmgxrProjectedMain();gl_Position=rmgxrWorkingPosition;}\n";
+        // Gate 6 uses the same pair of matrices as gates 4 and 5. Legacy
+        // contexts retain the ordinary shader and expose no layer uniform.
+        const auto version=source.find("#version");
+        const auto line=source.find('\n',version);
+        const auto base=source.find("uRMGXRNativeCameraEnabled==5?4:0");
+        if (layered && line!=std::string::npos && base!=std::string::npos) {
+            source.insert(base,"uRMGXRNativeCameraEnabled==6 ? 4*RMGXR_INSTANCE : ");
+            source.insert(line+1,
+                "#ifdef GL_ARB_shader_viewport_layer_array\n"
+                "#extension GL_ARB_shader_viewport_layer_array : enable\n"
+                "#define RMGXR_INSTANCE gl_InstanceID\n"
+                "#else\n#define RMGXR_INSTANCE 0\n#endif\n");
+            source.insert(source.find("void rmgxrOriginalMain"),
+                "\n#ifdef GL_ARB_shader_viewport_layer_array\nuniform int uRMGXRLayerBase;\n#endif\n");
+            source.insert(source.rfind('}'),
+                "\n#ifdef GL_ARB_shader_viewport_layer_array\n"
+                "gl_Layer=uRMGXRNativeCameraEnabled==6 ? gl_InstanceID+uRMGXRLayerBase : 0;\n"
+                "#endif\n");
+        }
     }
     return source;
 }

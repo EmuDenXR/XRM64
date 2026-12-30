@@ -437,4 +437,77 @@ int main(){
   std::cout<<"Remote sky current capture PASS: "<<batches<<" sampled source batches including no-fog/identity and translated-fog cameras; nondepth continuation accepted, target-depth guard retained\n";
  }
 
+ { // Tooie US, Spiral Mountain. Same geometry family in the title and gameplay.
+  u32 header[]{0,0,0,0,0xc2e9aa9aU,0x475d70aaU};
+  HEADER=reinterpret_cast<u8*>(header);
+  gSP={};gDP={};
+  VI.width=gDP.colorImage.width=304;VI.height=228;
+  assert(two_d::LogicalHeight(VI.height)==240);
+  gDP.colorImage.address=4055616;gDP.depthImageAddress=1275968;
+  gSP.geometryMode=0x200404;gDP.otherMode._u64=0x98ac3f0f0a4000ULL;
+  gSP.texture.on=1;gDP.tiles[0].textureMode=TEXTUREMODE_NORMAL;gSP.textureTile[0]=&gDP.tiles[0];
+  gSP.viewport.vscale[0]=gSP.viewport.vtrans[0]=152;gSP.viewport.vtrans[1]=114;
+  gDP.scissor.lrx=304;
+  SPVertex v[6]{};
+  for(unsigned i=0;i<6;++i){
+   v[i].w=100+10*i;v[i].z=v[i].w-5;v[i].x=(int(i)-2)*20;v[i].y=i%2?20:-20;v[i].a=1;
+  }
+  Params cap{v,6};
+  const auto observe=[&]{
+   gEnvironmentMeshes.Reset();overlay::gSharedPhase.Reset();
+   return ObserveEnvironmentMesh(cap,false);
+  };
+  const auto load=[&](const Matrix&proj,std::array<float,4> last,unsigned bars){
+   std::copy_n(proj.data(),16,&gSP.matrix.projection[0][0]);
+   std::copy_n(proj.data(),12,&gSP.matrix.combined[0][0]);
+   std::copy_n(last.data(),4,&gSP.matrix.combined[3][0]);
+   gSP.viewport.vscale[1]=114-bars;gDP.scissor.uly=bars;gDP.scissor.lry=228-bars;
+   const auto proof=observe();
+   assert(proof&&proof.finiteSky&&!proof.canvas&&!proof.raster&&!proof.cameraBackdrop);
+   {
+    EnvironmentDrawScope dome(proof);assert(gFiniteSkyDraw);
+    { EnvironmentDrawScope other(false);assert(!gFiniteSkyDraw); }
+    assert(gFiniteSkyDraw);
+   }
+   assert(!gFiniteSkyDraw);
+   assert(ObserveEnvironmentMesh(cap,false)); // further tiles on this camera
+  };
+  load({.398391724f,.133834839f,.460128784f,.459640503f,0,1.81520081f,-.0398864746f,-.0398406982f,
+        .950149536f,-.0561065674f,-.192932129f,-.192718506f,1910.40332f,-2771.07104f,560.34259f,564.730896f},
+       {.0239257812f,-.0249176025f,-4.9743042f,.00775146484f},28);
+  gDP.scissor.uly+=2;assert(!observe());gDP.scissor.uly-=2;
+  gSP.viewport.vscale[1]=100;assert(!observe());
+  // At this angle the residual in W becomes 0.093 game units in view space.
+  load({-.449249268f,-.550735474f,-.403060913f,-.402832031f,0,1.22987366f,-.222854614f,-.222732544f,
+        -.927185059f,.266845703f,.195281982f,.195175171f,-221.36853f,-540.687988f,937.003418f,941.490479f},
+       {-.0101928711f,.00476074219f,-4.96643066f,.0467224121f},0);
+  header[5]^=1;assert(!observe());header[5]^=1;
+  gDP.otherMode.depthCompare=1;assert(!observe());gDP.otherMode.depthCompare=0;
+  gSP.matrix.combined[0][0]+=.0001f;assert(!observe());gSP.matrix.combined[0][0]=gSP.matrix.projection[0][0];
+  gSP.matrix.combined[3][0]+=.1f;assert(!observe());
+  HEADER=nullptr;
+  std::cout<<"Tooie sky PASS: matched raw raster and letterbox, moving camera, displaced object guards\n";
+ }
+
+ { // The world and sky share this exact translated and scaled eye frame.
+  namespace mesh=rmgxr::environment_mesh;
+  Matrix lens{},model{};
+  lens[0]=lens[5]=1;lens[14]=-2;lens[11]=-.2f;lens[15]=.2f;
+  model[0]=model[5]=1;model[10]=model[11]=-.5f;
+  model[12]=.014f;model[13]=-.02f;model[14]=-5;model[15]=.045f;
+  for(float scale:{.01f,.04f,1.f})for(float ipd:{-.032f,.032f}){
+   Matrix placement{};
+   placement[0]=placement[5]=scale/100;placement[11]=-scale/100;
+   placement[12]=.21f+ipd;placement[13]=.18f;placement[15]=1-scale;
+   Matrix transform{};
+   assert(mesh::FiniteSky(lens,model.data(),placement,transform));
+   auto pos=project(model,{1000,400,-5500,1});
+   const auto expected=project(placement,{1000,400,-5500,1});
+   // Native triangle shader substitutes 1 in the unused source depth slot.
+   const auto actual=project(transform,{pos[0],pos[1],1,pos[3]});
+   for(int r:{0,1,3})assert(std::abs(actual[r]-expected[r])<.0001f);
+   assert(std::abs(actual[2]-.9999f*actual[3])<.0001f);
+  }
+ }
+
 }

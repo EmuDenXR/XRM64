@@ -1,4 +1,5 @@
 // Production Qt dialog and profile editor, mocked engine API; no game/headset claim.
+#include <QKeyEvent>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -147,6 +148,85 @@ struct HunterControlDialogTest {
   activeGame=oldGame;
   std::cout<<"Scoped profiles PASS: saved, empty, unknown, reload, isolated save, live transition and global list.\n";
  }
+ // Keyboard tracking is off. Until Return or focus loss the typed text
+ // belongs to the editor, while the draft still holds the previous number.
+ static void checkEditing(HunterControlDialog& d){
+  auto* e=d.profileEditor;
+  using Rule=rmgxr::hunter_profile::Rule;
+  struct Field{QDoubleSpinBox* live; const char* name; float Rule::* member; int ticks;};
+  Field fields[]={
+    {d.distanceSpinBox,"hunterProfileDepthValue",&Rule::distance,291},
+    {d.scaleSpinBox,"hunterProfileSizeValue",&Rule::scale,223},
+    {d.offsetXSpinBox,"hunterProfileOffsetXSliderValue",&Rule::offsetX,-59},
+    {d.offsetYSpinBox,"hunterProfileOffsetYSliderValue",&Rule::offsetY,42}
+  };
+  for(int tab:{0,1}){
+   d.tabs->setCurrentIndex(tab);
+   for(auto field:fields){
+    auto* profile=e->findChild<QDoubleSpinBox*>(field.name);
+    auto* spin=tab?profile:field.live;
+    require(profile&&spin->isEnabled()&&!spin->keyboardTracking(),"numeric editor unavailable");
+    spin->setFocus();
+    auto* text=spin->findChild<QLineEdit*>();
+    require(text,"no line editor");
+    const int ticks=field.ticks+tab*7;
+    const auto input=spin->locale().toString(ticks/100.,'f',2);
+    const auto calls=previewCalls;
+    spin->selectAll();
+    text->insert(input.left(input.size()-1));
+    const auto partial=text->text();
+    const auto cursor=text->cursorPosition();
+    const auto reads=stateReads;
+    const auto draft=engineDraft;
+    engineDraft.rules[0].distance=1.5f;
+    engineDraft.rules[0].scale=1.f;
+    engineDraft.rules[0].mode=0;
+    ++generation;
+    if(!tab&&field.live==d.distanceSpinBox)pump(950);
+    else d.refreshFromPlugin();
+    require(stateReads>reads,"polling stopped during input");
+    require(text->text()==partial && text->cursorPosition()==cursor && spin->isEnabled(),
+            tab?"poll replaced profile input":"poll replaced live input");
+    text->insert(input.right(1));
+    d.refreshFromPlugin();
+    require(previewCalls==calls&&text->text()==input+spin->suffix(),"poll committed or reset input");
+    engineDraft=draft;
+    QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+    QApplication::sendEvent(spin,&enter);
+    d.refreshFromPlugin();
+    require(previewCalls==calls+1 && engineDraft.rules[0].*field.member==ticks/100.f &&
+            field.live->value()==ticks/100. && profile->value()==ticks/100.,
+            "entered value not shared by both tabs and preview");
+   }
+  }
+  d.tabs->setCurrentIndex(0);
+  d.depthSlider->setSliderDown(true);
+  for(int value:{310,325}){
+    d.depthSlider->setSliderPosition(value);
+    d.refreshFromPlugin();
+    require(d.depthSlider->isSliderDown()&&d.depthSlider->value()==value&&
+            engineDraft.rules[0].distance==value/100.f,"poll reset active slider");
+  }
+  d.depthSlider->setSliderDown(false);
+  // A genuine selection change must still reload the new rule and
+  // never publish the previous item's text under the new key.
+  const auto previous=selectedKey;
+  const auto changes=previewCalls;
+  selectedKey=previous-1;
+  d.refreshFromPlugin();
+  require(!d.depthSlider->isEnabled()&&d.depthSlider->value()==150&&
+          d.offsetXSpinBox->value()==0.&&d.offsetYSpinBox->value()==0.,
+          "new selection inherited placement");
+  selectedKey=previous;
+  d.refreshFromPlugin();
+  require(previewCalls==changes && d.depthSlider->isEnabled()&&d.depthSlider->value()==325&&
+          d.sizeSlider->value()==230&&d.offsetXSlider->value()==-52&&d.offsetYSlider->value()==49,
+          "selection failed to restore the original draft");
+  d.sizeSlider->setValue(175);
+  d.offsetXSlider->setValue(0);
+  d.offsetYSlider->setValue(0);
+  std::cout<<"Hunter input PASS: timer, delayed snapshots, both tabs, four fields, live slider\n";
+ }
  static void run(){
   QTemporaryDir folder;require(folder.isValid(),"temp folder");profileDirectory=folder.path().toStdString();HunterControlDialog d;d.getStateFn=stateFn;d.getCandidateFn=candidateFn;d.commandFn=commandFn;d.previewProfileFn=previewFn;
   require(!d.refreshTimer.isActive(),"hidden polling");d.refreshFromPlugin();require(stateReads==0,"hidden reads");QElapsedTimer clock;clock.start();d.show();QApplication::processEvents();const auto first=clock.elapsed();require(d.tableWidget->rowCount()==2000,"row count");auto*cell=d.tableWidget->item(0,10);++generation;clock.restart();d.refreshFromPlugin();QApplication::processEvents();const auto update=clock.elapsed();require(update<500&&d.tableWidget->item(0,10)==cell,"refresh stability/performance");
@@ -155,6 +235,7 @@ struct HunterControlDialogTest {
   auto*e=d.profileEditor;auto*rules=e->findChild<QTableWidget*>("hunterProfileRules");auto*save=e->findChild<QPushButton*>("hunterProfileSave");auto*automatic=e->findChild<QCheckBox*>("hunterProfileEnabled");auto*action=e->findChild<QComboBox*>("hunterProfileAction");auto*size=e->findChild<QSlider*>("hunterProfileSizeSlider");auto*depth=e->findChild<QSlider*>("hunterProfileDepthSlider");auto*preview=e->findChild<QCheckBox*>("hunterProfilePreview");
   // Find -> one shared draft -> profile controls and one complete engine snapshot.
   d.renderModeComboBox->setCurrentIndex(d.renderModeComboBox->findData(8));require(rules->rowCount()==1&&engineDraft.rules[0].mode==8,"Find class not shared");d.sizeSlider->setValue(175);d.depthSlider->setValue(325);require(size->value()==175&&depth->value()==325&&engineDraft.rules[0].scale==1.75f&&engineDraft.rules[0].distance==3.25f,"Find sliders not shared");
+  checkEditing(d);
   // Selection effects are temporary. The separate render action edits the shared draft.
   auto* effects=d.selectionPreviewComboBox;
   require(effects->isEnabled(),"selection preview unavailable");

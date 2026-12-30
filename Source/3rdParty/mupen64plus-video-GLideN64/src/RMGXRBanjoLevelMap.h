@@ -17,9 +17,8 @@ struct LevelPlan:banjo_map::Plan {
  const Profile*profile=nullptr;unsigned kind=0,mapID=0,asset=0,failure=0,sorts=0;bool pending=false;double scale=1;std::array<double,3>camera{};
  std::array<Group,1025>groups{};std::bitset<8192>visited;std::bitset<16384>witness,leaves;
  float f(unsigned a)const{float v;unsigned u=w(a);std::memcpy(&v,&u,4);return v;}
- bool CameraInside(unsigned id,bool&inside)const{
-  if(id>=profile->camCount)return false;inside=true;unsigned area=model+profile->cam+2+14*id;
-  for(unsigned i=0;i<3;++i){int lo=h(area+2*i),hi=h(area+6+2*i);if(lo>hi||std::abs(camera[i]-lo)<=2||std::abs(camera[i]-hi)<=2)return false;int v=int(camera[i]);inside&=v>=lo&&v<=hi;}return true;
+ bool CameraInside(unsigned id,bool&inside,bool&uncertain)const{
+  return id<profile->camCount&&CameraBox(model+profile->cam+2+14*id,camera,inside,uncertain);
  }
  bool WalkLevel(unsigned p,unsigned depth,std::vector<unsigned>&out,bool collect=false){
   if(depth>32)return false;
@@ -30,12 +29,14 @@ struct LevelPlan:banjo_map::Plan {
    if(op==3||op==7){int index=h(p+(op==3?8:10));if(index<0||unsigned(index)>=profile->gfxCount||leaves[index])return false;leaves.set(index);out.push_back(base+unsigned(index)*8);}
    else if(op==16){unsigned mode=w(p+8);if(mode!=1&&mode!=2)return false;out.push_back(mode==1?clampDL:wrapDL);}
    else {
+    const auto start=out.size();bool uncertain=false;
     if(op==13){offs[0]=h(p+20);n=1;}
     else if(op==6){offs[0]=int(w(p+8));n=1;}
     else if(op==1){
      const int flags=h(p+32);if(flags&~1)return false;double dot=0,uncertainty=.01;
      for(unsigned i=0;i<3;++i){double a=f(p+8+4*i),v=double(f(p+20+4*i))-a;if(!std::isfinite(a)||!std::isfinite(v))return false;dot-=v*(a-camera[i]);uncertainty+=2*std::abs(v);}
-     if(!std::isfinite(dot)||std::abs(dot)<=uncertainty)return false;
+     if(!std::isfinite(dot))return false;
+     uncertain=std::abs(dot)<=uncertainty;
      offs[0]=h(p+34);offs[1]=int(w(p+36));n=2;
      if(flags&1)selected=dot>=0?1:0;else if(dot<0)std::swap(offs[0],offs[1]);++sorts;
     }else if(op==15){
@@ -48,24 +49,28 @@ struct LevelPlan:banjo_map::Plan {
       if(interiorBoxes[id])exterior=false;
      }
      if(!collect&&!exterior){
-      for(unsigned i=0;i<count;++i){bool in=false;if(!CameraInside(byte(p+12+i),in))return false;found|=in;}
+      for(unsigned i=0;i<count;++i){bool in=false;if(!CameraInside(byte(p+12+i),in,uncertain))return false;found|=in;}
      }
      emit=collect||exterior||(!found&&(flags&1))||(found&&(flags&2));
     }else if(op==8){
      n=1;offs[0]=int(w(p+28));double distance=0;
      for(unsigned i=0;i<3;++i){double v=(double(f(p+16+4*i))-camera[i])*scale;if(!std::isfinite(v))return false;distance+=v*v;}distance=std::sqrt(distance);
-     double lo=f(p+12),hi=f(p+8);if(!std::isfinite(lo)||!std::isfinite(hi)||lo<0||lo>=hi||std::abs(distance-lo)<=2||std::abs(distance-hi)<=2)return false;emit=distance>lo&&distance<=hi;
+     double lo=f(p+12),hi=f(p+8);if(!std::isfinite(lo)||!std::isfinite(hi)||lo<0||lo>=hi)return false;
+     uncertain=std::abs(distance-lo)<=2||std::abs(distance-hi)<=2;
+     emit=distance>lo&&distance<=hi;
     }else if(op==12){int count=h(p+8),index=h(p+10);if(count<1||count>41||index<1||index>41)return false;n=unsigned(count);selectorKey=unsigned(index);++selectorNodes;for(unsigned i=0;i<n;++i)offs[i]=int(w(p+12+4*i));}
     // REFPOINT has CPU side effects but emits no graphics. Do not rerun them.
     else if(op!=4&&op!=9&&op!=10&&op!=11)return false;
+    if(uncertain&&profile->wrapNodes)return false; // Never drop state changes.
     for(unsigned i=0;i<n;++i)if(offs[i]){
      if(offs[i]<8||(offs[i]&3))return false;std::vector<unsigned>child;
      if(!WalkLevel(p+unsigned(offs[i]),depth+1,child,collect))return false;
      const bool local=std::any_of(child.begin(),child.end(),[&](unsigned a){return Leaf(a)&&witness[(a-base)/8];});
      if(collect&&op==12&&local)selectorEvidence[selectorKey].set(i);
      const bool selector=op!=12||local||(!collect&&selectorEvidence[selectorKey][i]);
-     if(emit&&selector&&(selected<0||unsigned(selected)==i))out.insert(out.end(),child.begin(),child.end());
+     if(uncertain||(emit&&selector&&(selected<0||unsigned(selected)==i)))out.insert(out.end(),child.begin(),child.end());
     }
+    if(uncertain&&!KeepSubmitted(out,start))return false;
    }
    if(out.size()>2048)return false;if(!next)return true;if(next<8||(next&3)||next>profile->geoBytes||p+next>=geo+profile->geoBytes)return false;p+=next;
   }

@@ -3,6 +3,7 @@
 #include "RMGXRPerfTiming.h"
 #include "RMGXRShaderFamily.h"
 #include "RMGXRTrackerStorage.h"
+#include "RMGXRTrackerSummary.h"
 #include "RMGXRHunterProfile.h"
 #include "RMGXRHunterDraft.h"
 #include <cstdio>
@@ -26,13 +27,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <limits>
 #include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -652,14 +651,14 @@ struct ElementTracker::Impl
 
     struct FrameRecord
     {
-        SignatureState state;
-        std::uint64_t elementId = 0;
-        std::uint64_t pipelineId = 0;
-        std::uint64_t materialId = 0;
-        std::uint64_t rawSignatureSample = 0;
+        // Classification uses the first draw of this frame. The session's
+        // first full signature belongs to GlobalRecord, and F8 uses live data.
+        PrimitiveKind kind = PrimitiveKind::Triangles;
+        std::uint8_t depthCompare = 0;
+        std::uint8_t depthUpdate = 0;
+        std::uint8_t usesTexture = 0;
         std::uint32_t draws = 0;
         std::uint64_t vertices = 0;
-        std::uint32_t firstDrawIndex = std::numeric_limits<std::uint32_t>::max();
         std::uint32_t lastDrawIndex = 0;
         std::uint32_t validBoundsDraws = 0;
         double areaSum = 0.0;
@@ -707,6 +706,7 @@ struct ElementTracker::Impl
         double heightSquares = 0.0;
         double lateOrderSum = 0.0;
         std::array<std::uint32_t, 5> classVotes{{0, 0, 0, 0, 0}};
+        tracker_storage::Summary<GlobalRecord, kSummaryCandidateCount>::Slot summarySlot;
         double confidenceSum = 0.0;
         tracker_storage::Addresses colourTargets;
         tracker_storage::Addresses depthTargets;
@@ -719,6 +719,10 @@ struct ElementTracker::Impl
     {
         std::uint64_t key = 0;
         std::uint64_t representativeElementId = 0;
+        std::uint8_t category;
+        bool rect;
+        double y, x;
+        std::uint64_t frames;
     };
 
     struct OverrideKey
@@ -767,7 +771,16 @@ struct ElementTracker::Impl
     inspector::ReadyCaptureGate autoCapture;
     unsigned burstTriangles=0;bool readyFrameHasHud=false;
     tracker_storage::FrameRecords<GlobalRecord, FrameRecord> frameRecords;
-    std::unordered_map<std::uint64_t, GlobalRecord> globalRecords;
+    tracker_storage::IdTables<std::unordered_map<std::uint64_t, GlobalRecord>> globalRecords;
+    tracker_storage::TriangleCache<GlobalRecord> recentTriangles;
+
+    const GlobalRecord* findRecord(std::uint64_t id) const {
+        const auto& part = globalRecords.forId(id);
+        const auto found = part.find(id);
+        return found == part.end() ? nullptr : &found->second;
+    }
+
+    tracker_storage::Summary<GlobalRecord, kSummaryCandidateCount> summary;
 
     bool hunterEnabled = false;
     bool hunterBlink = false;
@@ -847,9 +860,10 @@ struct ElementTracker::Impl
         drawIndex = 0;
         totalDraws = 0;
         frameRecords.clear();
+        summary.clear();
+        recentTriangles.clear();
         globalRecords.clear();
         frameRecords.reserve(512);
-        globalRecords.reserve(512);
         hunterEnabled = false;
         hunterBlink = false;
         hunterHideSelected = false;
@@ -1114,16 +1128,6 @@ struct ElementTracker::Impl
         return 1;
     }
 
-    void initialiseGlobal(GlobalRecord& global, const FrameRecord& frame)
-    {
-        global.state = frame.state;
-        global.elementId = frame.elementId;
-        global.pipelineId = frame.pipelineId;
-        global.materialId = frame.materialId;
-        global.rawSignatureSample = frame.rawSignatureSample;
-    }
-
-
     std::uint64_t keyForIds(std::uint64_t elementId, std::uint64_t pipelineId, std::uint64_t materialId) const
     {
         switch (hunterScope) {
@@ -1230,22 +1234,34 @@ struct ElementTracker::Impl
             return RMGXR_HUNTER_DRAW_DEFAULT;
 
         const std::uint64_t pipelineId = makePipelineId(state);
-        const std::uint64_t materialId = makeMaterialId(state, pipelineId);
-        const std::uint64_t elementId = makeElementId(state, bounds, materialId);
-
-        auto globalInserted = globalRecords.try_emplace(elementId);
-        GlobalRecord& global = globalInserted.first->second;
+        std::uint64_t materialId = 0;
+        auto lookup = [&]() -> GlobalRecord& {
+            materialId = makeMaterialId(state, pipelineId);
+            const auto elementId = makeElementId(state, bounds, materialId);
+            auto inserted = globalRecords.forId(elementId).try_emplace(elementId);
+            auto& entry = inserted.first->second;
+            if (inserted.second) {
+                entry.state = state;
+                entry.elementId = elementId;
+                entry.pipelineId = pipelineId;
+                entry.materialId = materialId;
+                entry.rawSignatureSample = makeRawSignature(state, materialId);
+            }
+            return entry;
+        };
+        GlobalRecord& global = state.kind == PrimitiveKind::Triangles
+            ? recentTriangles.resolve(pipelineId, state, lookup) : lookup();
+        const auto elementId = global.elementId;
+        if (state.kind == PrimitiveKind::Triangles) materialId = elementId;
         FrameRecord& record = frameRecords.get(global, [&](FrameRecord& record) {
-            record.state = state;
-            record.elementId = elementId;
-            record.pipelineId = pipelineId;
-            record.materialId = materialId;
-            record.rawSignatureSample = makeRawSignature(state, materialId);
+            record.kind = state.kind;
+            record.depthCompare = state.depthCompare;
+            record.depthUpdate = state.depthUpdate;
+            record.usesTexture = state.usesTexture;
         });
 
         record.draws += 1;
         record.vertices += vertices;
-        record.firstDrawIndex = std::min(record.firstDrawIndex, drawIndex);
         record.lastDrawIndex = std::max(record.lastDrawIndex, drawIndex);
         if (bounds.valid) {
             const float area = bounds.area();
@@ -1270,8 +1286,6 @@ struct ElementTracker::Impl
             record.heightSquares += static_cast<double>(height) * height;
         }
 
-        if (globalInserted.second)
-            initialiseGlobal(global, record);
         global.colourTargets.insert(state.colourImageAddress);
         global.depthTargets.insert(state.depthImageAddress);
         global.textureSources.insert(state.textureImageAddress);
@@ -1531,9 +1545,9 @@ struct ElementTracker::Impl
         const float centreX = record.validBoundsDraws > 0 ? static_cast<float>(record.centreXSum / validBounds) : 0.5f;
         const float centreY = record.validBoundsDraws > 0 ? static_cast<float>(record.centreYSum / validBounds) : 0.5f;
         const float order = drawIndex > 1 ? static_cast<float>(record.lastDrawIndex) / static_cast<float>(drawIndex - 1) : 0.0f;
-        const bool depthCompare = record.state.depthCompare != 0;
-        const bool depthUpdate = record.state.depthUpdate != 0;
-        const bool rectLike = record.state.kind == PrimitiveKind::Rect || record.state.kind == PrimitiveKind::TexRect;
+        const bool depthCompare = record.depthCompare != 0;
+        const bool depthUpdate = record.depthUpdate != 0;
+        const bool rectLike = record.kind == PrimitiveKind::Rect || record.kind == PrimitiveKind::TexRect;
         const bool atEdge = centreX < 0.22f || centreX > 0.78f || centreY < 0.18f || centreY > 0.82f;
         const bool boundsReliable = record.validBoundsDraws * 2U >= record.draws;
 
@@ -1546,7 +1560,7 @@ struct ElementTracker::Impl
         if (boundsReliable && averageArea > 0.00005f && averageArea < 0.20f) hud += 0.12f;
 
         float world = 0.0f;
-        if (record.state.kind == PrimitiveKind::Triangles) world += 0.42f;
+        if (record.kind == PrimitiveKind::Triangles) world += 0.42f;
         if (depthCompare) world += 0.22f;
         if (depthUpdate) world += 0.18f;
         if (averageArea > 0.01f) world += 0.08f;
@@ -1557,7 +1571,7 @@ struct ElementTracker::Impl
         if (!depthUpdate) background += 0.18f;
         if (order < 0.45f) background += 0.16f;
         if (rectLike) background += 0.12f;
-        if (record.state.usesTexture != 0) background += 0.08f;
+        if (record.usesTexture != 0) background += 0.08f;
 
         float fullscreen = 0.0f;
         if (record.maxArea > 0.78f) fullscreen += 0.48f;
@@ -1611,7 +1625,7 @@ struct ElementTracker::Impl
             global.widthSquares += frame.widthSquares;
             global.heightSquares += frame.heightSquares;
             global.lateOrderSum += drawIndex > 1 ? static_cast<double>(frame.lastDrawIndex) / static_cast<double>(drawIndex - 1) : 0.0;
-            global.classVotes[static_cast<std::size_t>(classification.first)] += 1;
+            summary.merge(global, static_cast<std::size_t>(classification.first));
             global.confidenceSum += classification.second;
         }
     }
@@ -1652,61 +1666,42 @@ struct ElementTracker::Impl
 
     void rebuildHunterCandidates(bool preserveSelection)
     {
+        summary.expire(frameIndex);
         if(preserveSelection && freezeHunterList && !hunterCandidates.empty())return;
         const std::uint64_t oldSelection = preserveSelection ? selectedKey : 0;
         hunterCandidates.clear();
 
-        std::unordered_map<std::uint64_t, std::uint64_t> representatives;
-        representatives.reserve(globalRecords.size());
-        for (const auto& pair : globalRecords) {
-            const GlobalRecord& record = pair.second;
-            if (record.framesSeen < 2)
-                continue;
-            const std::uint32_t age = frameIndex >= record.lastSeenFrame ? frameIndex - record.lastSeenFrame : 0;
-            if (age > 120U || !matchesHunterFilter(record))
-                continue;
-
-            const std::uint64_t key = keyForRecord(record);
-            auto inserted = representatives.emplace(key, record.elementId);
-            if (!inserted.second) {
-                const GlobalRecord& previous = globalRecords.at(inserted.first->second);
-                if (record.framesSeen > previous.framesSeen ||
-                    (record.framesSeen == previous.framesSeen && record.draws > previous.draws))
-                    inserted.first->second = record.elementId;
-            }
+        std::unordered_map<std::uint64_t, const GlobalRecord*> representatives;
+        representatives.reserve(summary.recent.size());
+        for (const auto* record : summary.recent) {
+            if (!matchesHunterFilter(*record)) continue;
+            auto inserted = representatives.emplace(keyForRecord(*record), record);
+            auto& best = inserted.first->second;
+            if (!inserted.second && decltype(summary)::ahead(*record, *best)) best = record;
         }
 
+        // Compute sort keys once, not two session-map lookups and two
+        // reclassifications on each comparison. Quantize the HUD to 1%
+        // buckets so the comparator is transitive even for near-ties.
         hunterCandidates.reserve(representatives.size());
-        for (const auto& pair : representatives)
-            hunterCandidates.push_back({pair.first, pair.second});
-
+        for (const auto& pair : representatives) {
+            const auto& r = *pair.second;
+            const auto bucket = [&](double sum) {
+                const double v = r.validBoundsDraws ? sum / r.validBoundsDraws : 0.5;
+                return std::isfinite(v) ? std::round(v * 100.0) : 50.0;
+            };
+            const bool rect = r.state.kind == PrimitiveKind::Rect || r.state.kind == PrimitiveKind::TexRect;
+            hunterCandidates.push_back({pair.first, r.elementId, r.summarySlot.winner, rect,
+                                        bucket(r.centreYSum), bucket(r.centreXSum), r.framesSeen});
+        }
         std::sort(hunterCandidates.begin(), hunterCandidates.end(),
-            [this](const HunterCandidateRef& leftRef, const HunterCandidateRef& rightRef) {
-                const GlobalRecord& left = globalRecords.at(leftRef.representativeElementId);
-                const GlobalRecord& right = globalRecords.at(rightRef.representativeElementId);
-                const auto leftClass = globalClass(left).first;
-                const auto rightClass = globalClass(right).first;
-                if (leftClass != rightClass)
-                    return static_cast<unsigned int>(leftClass) < static_cast<unsigned int>(rightClass);
-
-                const bool leftRect = left.state.kind == PrimitiveKind::Rect || left.state.kind == PrimitiveKind::TexRect;
-                const bool rightRect = right.state.kind == PrimitiveKind::Rect || right.state.kind == PrimitiveKind::TexRect;
-                if (leftRect != rightRect)
-                    return leftRect > rightRect;
-
-                const double leftCount = static_cast<double>(std::max<std::uint64_t>(1, left.validBoundsDraws));
-                const double rightCount = static_cast<double>(std::max<std::uint64_t>(1, right.validBoundsDraws));
-                const float leftY = left.validBoundsDraws > 0 ? static_cast<float>(left.centreYSum / leftCount) : 0.5f;
-                const float rightY = right.validBoundsDraws > 0 ? static_cast<float>(right.centreYSum / rightCount) : 0.5f;
-                if (std::fabs(leftY - rightY) > 0.01f)
-                    return leftY < rightY;
-                const float leftX = left.validBoundsDraws > 0 ? static_cast<float>(left.centreXSum / leftCount) : 0.5f;
-                const float rightX = right.validBoundsDraws > 0 ? static_cast<float>(right.centreXSum / rightCount) : 0.5f;
-                if (std::fabs(leftX - rightX) > 0.01f)
-                    return leftX < rightX;
-                if (left.framesSeen != right.framesSeen)
-                    return left.framesSeen > right.framesSeen;
-                return leftRef.key < rightRef.key;
+            [](const HunterCandidateRef& a, const HunterCandidateRef& b) {
+                if (a.category != b.category) return a.category < b.category;
+                if (a.rect != b.rect) return a.rect > b.rect;
+                if (a.y != b.y) return a.y < b.y;
+                if (a.x != b.x) return a.x < b.x;
+                if (a.frames != b.frames) return a.frames > b.frames;
+                return a.key < b.key;
             });
 
         if (hunterCandidates.empty()) {
@@ -1737,10 +1732,10 @@ struct ElementTracker::Impl
             return;
         }
 
-        const auto found = globalRecords.find(selectedElementId);
-        if (found == globalRecords.end())
+        const auto* found = findRecord(selectedElementId);
+        if (!found)
             return;
-        const GlobalRecord& record = found->second;
+        const GlobalRecord& record = *found;
         const auto classification = globalClass(record);
         const RenderOverride value = selectedOverrideValue();
         const bool hasOverride = overrides.find(currentOverrideKey()) != overrides.end();
@@ -2079,9 +2074,9 @@ struct ElementTracker::Impl
         const RenderOverride selectedValue = selectedFound != overrides.end() ? selectedFound->second : RenderOverride{};
         state.selectedRenderMode = selectedValue.mode;
         state.selectedOverridePresent = selectedFound != overrides.end() ? 1U : 0U;
-        const auto selectedRecordFound = globalRecords.find(selectedElementId);
-        const PrimitiveKind selectedKind = selectedRecordFound != globalRecords.end()
-            ? selectedRecordFound->second.state.kind : PrimitiveKind::Triangles;
+        const auto* selectedRecord = findRecord(selectedElementId);
+        const PrimitiveKind selectedKind = selectedRecord
+            ? selectedRecord->state.kind : PrimitiveKind::Triangles;
         state.selectedModeIsLive = selectedFound!=overrides.end() && selectedValue.enabled && (hunterEnabled || profileEnabled) && (selectedValue.mode==RMGXR_HUNTER_RENDER_DEFAULT_WORLD||renderModeIsLive(selectedValue.mode, selectedKind, hunterScope)) ? 1U : 0U;
         state.distance = selectedValue.distance;
         state.scale = selectedValue.scale;
@@ -2094,11 +2089,11 @@ struct ElementTracker::Impl
             candidates.reserve(hunterCandidates.size());
         for (std::size_t index = 0; publishCandidates && index < hunterCandidates.size(); ++index) {
             const HunterCandidateRef& candidateRef = hunterCandidates[index];
-            const auto found = globalRecords.find(candidateRef.representativeElementId);
-            if (found == globalRecords.end())
+            const auto* found = findRecord(candidateRef.representativeElementId);
+            if (!found)
                 continue;
 
-            const GlobalRecord& record = found->second;
+            const GlobalRecord& record = *found;
             const auto classification = globalClass(record);
             const double validCount = static_cast<double>(std::max<std::uint64_t>(1, record.validBoundsDraws));
             const auto overrideFound = overrides.find({hunterScope, candidateRef.key});
@@ -2136,7 +2131,7 @@ struct ElementTracker::Impl
             std::any_of(overrides.begin(), overrides.end(), [](const auto& entry) {
                 return entry.second.enabled && entry.second.mode == RMGXR_HUNTER_RENDER_HEADLOCKED_HUD;
             });
-        if (tracksHudMasks) for (const auto& pair : globalRecords) {
+        if (tracksHudMasks) for (const auto& part : globalRecords.parts()) for (const auto& pair : part) {
             const GlobalRecord& record = pair.second;
             const std::uint32_t age = frameIndex >= record.lastSeenFrame
                 ? frameIndex - record.lastSeenFrame : 0U;
@@ -2316,43 +2311,23 @@ struct ElementTracker::Impl
 
     void logSummary() const
     {
-        std::array<std::uint32_t, 5> classCounts{{0, 0, 0, 0, 0}};
-        std::unordered_set<std::uint64_t> pipelineIds;
-        std::unordered_set<std::uint64_t> materialIds;
-        std::vector<const GlobalRecord*> candidates;
-        candidates.reserve(globalRecords.size());
-        for (const auto& pair : globalRecords) {
-            const auto classification = globalClass(pair.second);
-            classCounts[static_cast<std::size_t>(classification.first)] += 1;
-            pipelineIds.insert(pair.second.pipelineId);
-            materialIds.insert(pair.second.materialId);
-            candidates.push_back(&pair.second);
-        }
-
-        std::partial_sort(candidates.begin(), candidates.begin() + std::min(kSummaryCandidateCount, candidates.size()),
-                          candidates.end(), [](const GlobalRecord* left, const GlobalRecord* right) {
-            if (left->framesSeen != right->framesSeen)
-                return left->framesSeen > right->framesSeen;
-            if (left->draws != right->draws) return left->draws > right->draws;
-            return left->elementId < right->elementId;
-        });
+        const auto& classCounts = summary.classCounts;
 
         LOG(LOG_MINIMAL,
             "RMG XR Element Capture 0.7A.7: frame=%u draws=%llu stable-elements=%u materials=%u pipelines=%u classes[world=%u hud=%u far=%u fullscreen=%u unknown=%u] (capture active; live Skip may suppress and Headlocked may mirror eligible rect draws)",
             frameIndex,
             static_cast<unsigned long long>(totalDraws),
             static_cast<unsigned int>(globalRecords.size()),
-            static_cast<unsigned int>(materialIds.size()),
-            static_cast<unsigned int>(pipelineIds.size()),
+            static_cast<unsigned int>(summary.materialIds.size()),
+            static_cast<unsigned int>(summary.pipelineIds.size()),
             classCounts[static_cast<std::size_t>(AutoClass::World)],
             classCounts[static_cast<std::size_t>(AutoClass::HUD)],
             classCounts[static_cast<std::size_t>(AutoClass::FarBackground)],
             classCounts[static_cast<std::size_t>(AutoClass::FullscreenPass)],
             classCounts[static_cast<std::size_t>(AutoClass::Unknown)]);
 
-        const std::size_t count = std::min(kSummaryCandidateCount, candidates.size());
-        for (std::size_t index = 0; index < count; ++index) {
-            const GlobalRecord& record = *candidates[index];
+        for (std::size_t index = 0; index < summary.count; ++index) {
+            const GlobalRecord& record = *summary.candidates[index];
             const auto classification = globalClass(record);
             const float averageArea = record.validBoundsDraws > 0 ? static_cast<float>(record.areaSum / record.validBoundsDraws) : 0.0f;
             const float averageOrder = record.framesSeen > 0 ? static_cast<float>(record.lateOrderSum / record.framesSeen) : 0.0f;
@@ -2376,7 +2351,7 @@ struct ElementTracker::Impl
 
     void writeCsv() const
     {
-        if (globalRecords.empty())
+        if (globalRecords.size() == 0)
             return;
 
         wchar_t userDataPath[PLUGIN_PATH_SIZE]{};
@@ -2395,8 +2370,9 @@ struct ElementTracker::Impl
 
         std::vector<const GlobalRecord*> records;
         records.reserve(globalRecords.size());
-        for (const auto& pair : globalRecords)
-            records.push_back(&pair.second);
+        for (const auto& part : globalRecords.parts())
+            for (const auto& pair : part)
+                records.push_back(&pair.second);
         std::sort(records.begin(), records.end(), [](const GlobalRecord* left, const GlobalRecord* right) {
             return left->elementId < right->elementId;
         });

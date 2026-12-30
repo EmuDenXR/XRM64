@@ -619,15 +619,6 @@ bool ContextImpl::saveShadersStorage(const graphics::Combiners & _combiners)
 
 bool ContextImpl::loadShadersStorage(graphics::Combiners & _combiners)
 {
-	const char* rmgxrNativeProbe = std::getenv("RMG_XR_NATIVE_SBS_PROBE");
-	if (rmgxrNativeProbe != nullptr && rmgxrNativeProbe[0] != '\0' && rmgxrNativeProbe[0] != '0') {
-		static bool logged = false;
-		if (!logged) {
-			LOG(LOG_MINIMAL, "RMG XR 0.11A.1 shader-cache bypass active: fresh native-raster stereo uniforms compiled for independent eye targets.");
-			logged = true;
-		}
-		return false;
-	}
 	glsl::ShaderStorage storage(m_glInfo, m_cachedFunctions->getCachedUseProgram());
 	return storage.loadShadersStorage(_combiners);
 }

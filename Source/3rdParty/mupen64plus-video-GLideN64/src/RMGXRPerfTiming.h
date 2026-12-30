@@ -8,8 +8,8 @@
 #include <sstream>
 namespace rmgxr::perf {
 using Clock=std::chrono::steady_clock;
-enum class Bucket:unsigned{Dispatch,Camera,Callback,EyeCallbacks,Publish,WaitFrame,WaitImage,EndFrame,HostPresent,StateSnapshot,TargetBridge,ProjectionSetup,EyeSetup,StateRestore,SkyPrepare,SkyHash,SkyUpload,SkySubmit,WaitWorker,InspectorDraw,InspectorFrame,Count};
-inline constexpr const char*Names[]={"dispatch","camera","callback","eye_callbacks","publish","xr_wait_frame","xr_wait_image","xr_end_frame","host_present","state_snapshot","target_bridge","projection_setup","eye_setup","state_restore","sky_prepare","sky_hash","sky_upload","sky_submit","xr_wait_worker","inspector_draw","inspector_frame"};
+enum class Bucket:unsigned{Dispatch,Camera,Callback,EyeCallbacks,Publish,WaitFrame,WaitImage,EndFrame,HostPresent,StateSnapshot,TargetBridge,ProjectionSetup,EyeSetup,StateRestore,SkyPrepare,SkyHash,SkyUpload,SkySubmit,WaitWorker,InspectorDraw,InspectorFrame,ShaderMiss,ShaderStartup,ColorCopy,ColorRead,ColorWait,Count};
+inline constexpr const char*Names[]={"dispatch","camera","callback","eye_callbacks","publish","xr_wait_frame","xr_wait_image","xr_end_frame","host_present","state_snapshot","target_bridge","projection_setup","eye_setup","state_restore","sky_prepare","sky_hash","sky_upload","sky_submit","xr_wait_worker","inspector_draw","inspector_frame","shader_miss","shader_startup","color_copy","color_read","color_wait"};
 static_assert(sizeof(Names)/sizeof(Names[0])==unsigned(Bucket::Count));
 struct Stats{std::array<double,unsigned(Bucket::Count)>ms{};std::array<unsigned long long,unsigned(Bucket::Count)>calls{};unsigned frames=0;Clock::time_point start=Clock::now();};
 inline Stats& Local(){static thread_local Stats stats;return stats;}

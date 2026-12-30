@@ -1,5 +1,7 @@
 #include <assert.h>
 #include "../RMGXRDirectProjectionShader.h"
+#include <RMGXRBanjoDraw.h>
+#include <N64.h>
 #include <Log.h>
 #include <Graphics/OpenGLContext/opengl_Attributes.h>
 #include "glsl_Utils.h"
@@ -98,7 +100,7 @@ void Utils::logErrorShader(GLenum _shaderType, const std::string & _strShader)
 
 GLuint Utils::createRectShaderProgram(const char * _strVertex, const char * _strFragment)
 {
-    const std::string directVertex = rmgxr::DirectProjectionVertex(_strVertex);
+    const std::string directVertex = rmgxr::DirectProjectionVertex(_strVertex, rmgxr::stereo_draw::LayeredRequested(HEADER));
     _strVertex = directVertex.c_str();
 	GLuint vertex_shader_object = glCreateShader(GL_VERTEX_SHADER);
 	glShaderSource(vertex_shader_object, 1, &_strVertex, nullptr);

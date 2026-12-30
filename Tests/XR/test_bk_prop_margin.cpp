@@ -71,7 +71,17 @@ int main(){
         return banjo_apply_group(list,6,ram.data(),size,RMGXR_KAZOOIE_US_MD5,on,invalidate,nullptr);
     };
     const auto original=ram;
-    for(auto* profile:list)for(int tier:{2,3}){
+    // Logo, concert, recording, repeated intro and a skip into play.
+    assert(!rmgxr_bk_opening_map(nullptr,size));
+    for(unsigned scene:{0u,0x1fu,0x1eu,0x02u,0x1eu,0x1fu,0x01u,0x20u,0x11fu}){
+        ram[0x3835d4/4]=scene;
+        assert(!rmgxr_bk_opening_map(ram.data(),0x3835d7));
+        const unsigned expected=scene==0x1f || scene==0x1e ? scene : 0;
+        assert(rmgxr_bk_opening_map(ram.data(),0x3835d8)==expected);
+        assert(rmgxr_bk_opening_map(ram.data(),size)==expected);
+    }
+    ram[0x3835d4/4]=original[0x3835d4/4];
+    for(auto* profile:list)for(int tier:{2,3,4,5}){
         rmgxr_cull_patch patch[13]{};
         bk_tier_words(profile,patch,tier);
         auto tuned=*profile;

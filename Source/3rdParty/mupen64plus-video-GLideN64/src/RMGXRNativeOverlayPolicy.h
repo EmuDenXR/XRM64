@@ -2440,6 +2440,81 @@ template<typename Params> bool DK64CounterUI(const Params& p,bool lle){
     }
     return true;
 }
+inline bool TooieUS(){
+    if(!HEADER)return false;
+    std::uint32_t crc[2];
+    std::memcpy(crc,HEADER+0x10,sizeof(crc));
+    return crc[0]==0xc2e9aa9aU && crc[1]==0x475d70aaU;
+}
+// Tooie US omits the transparent half of two logo tiles. The other tiles
+// are quads, so the normal LateOrthoPanelUI rule already puts them on HUD.
+template<class Params> bool TooieTitleEdge(const Params& p,bool lle){
+    if(gDP.otherMode._u64!=0x00982c3f0c184250ULL || lle || p.rmgxrScreenSpace ||
+       p.rmgxrRoute==2 || !p.vertices || (p.elements?p.elementsCount:p.verticesCount)!=3 ||
+       gSP.geometryMode!=0x00200405U || gDP.combine.mux!=0x001298043f15ffffULL ||
+       !gSP.texture.on || gDP.textureImage.format!=G_IM_FMT_RGBA ||
+       gDP.textureImage.size!=G_IM_SIZ_32b || gDP.textureImage.width!=1 ||
+       !HEADER || !SharedCandidate() || !gSharedPhase.world || gSP.matrix.rmgxrForcedCombined ||
+       (p.elements && unsigned(p.elementsType)!=0x1401U && unsigned(p.elementsType)!=0x1403U))return false;
+    if(!TooieUS())return false;
+    // The matched mode tests depth without writing it, like the adjacent quads.
+    if(two_d::TargetGate({VI.width,VI.height,gDP.colorImage.width,gDP.colorImage.address==gDP.depthImageAddress,
+        unsigned(gDP.otherMode.cycleType),false,false})!=two_d::UiGate::Eligible)return false;
+    for(const auto* tile:gSP.textureTile)if(tile && tile->textureMode!=TEXTUREMODE_NORMAL)return false;
+    const float* m=&gSP.matrix.combined[0][0];
+    if(!(m[0]>1e-8f && m[5]>1e-8f && m[15]==1.f))return false;
+    for(unsigned k:{1u,2u,3u,4u,6u,7u,8u,9u,11u})if(!(std::abs(m[k])<1e-6f))return false;
+    // Match the three distinct corners in model space, independent of the
+    // animated scale, translation, tile upload address and draw order.
+    unsigned corners=0;
+    for(unsigned i=0;i<3;++i){
+        const unsigned j=!p.elements?i:unsigned(p.elementsType)==0x1401U?
+            static_cast<const u8*>(p.elements)[i]:static_cast<const u16*>(p.elements)[i];
+        if(j>=p.verticesCount)return false;
+        const auto& v=p.vertices[j];
+        if(v.modify || v.w!=1.f || !(std::abs(v.z-m[14])<1e-5f))return false;
+        const float x=(v.x-m[12])/m[0],y=(v.y-m[13])/m[5];
+        const bool outer=std::abs(std::abs(x)-1000.f)<.1f,top=std::abs(y-13.f)<.1f;
+        if((!outer && !(std::abs(std::abs(x)-750.f)<.1f)) || (!top && !(std::abs(y+237.f)<.1f)))return false;
+        corners|=1U<<((x>0?4:0)+(top?2:0)+(outer?1:0));
+    }
+    return corners==0x07U || corners==0xd0U; // left dash or right TM
+}
+// BK US 1.0 draws the two end caps and the expanding middle of the
+// conversation box as perspective quads. The combined transform cancels
+// the camera, leaving a 48-pixel-high strip aligned with the HUD glyphs.
+// Keep the original-after-preclip half on its ordinary desktop path.
+template<class Params> bool KazooieDialoguePanel(const Params& p,bool lle){
+    if(lle || p.rmgxrScreenSpace || p.rmgxrRoute==2 || !p.vertices ||
+       gSP.geometryMode!=0x00080204U || gDP.otherMode._u64!=0x00982c3f0c184240ULL ||
+       gDP.combine.mux!=0x001298043f15ffffULL || !gSP.texture.on ||
+       gDP.textureImage.format!=G_IM_FMT_RGBA || gDP.textureImage.size!=G_IM_SIZ_32b ||
+       gDP.textureImage.width!=1 || !HEADER || !SharedCandidate() || !GenericUiTarget() ||
+       (p.elements?p.elementsCount:p.verticesCount)!=6 ||
+       (p.elements && unsigned(p.elementsType)!=0x1401U && unsigned(p.elementsType)!=0x1403U))return false;
+    std::uint32_t hi,lo;
+    std::memcpy(&hi,HEADER+0x10,4);std::memcpy(&lo,HEADER+0x14,4);
+    if(hi!=0xa4bf9306U || lo!=0xbf0cdfd1U)return false;
+    const auto*m=&gSP.matrix.combined[0][0];
+    const float sx=gSP.viewport.vscale[0],sy=gSP.viewport.vscale[1];
+    // A unit step in either axis maps to exactly one source pixel. Do
+    // not depend on a screen corner, a texture address or the open width.
+    if(!(m[15]>0 && std::isfinite(m[15]) && std::abs(m[0]*sx/m[15]-1)<.001f &&
+         std::abs(m[5]*sy/m[15]-1)<.001f && std::abs(m[14]/m[15]-.8119f)<.001f))return false;
+    for(unsigned k:{1u,2u,3u,4u,6u,7u,8u,9u})if(!(std::abs(m[k])<.001f))return false;
+    float minY=1e6f,maxY=-1e6f;
+    for(unsigned i=0;i<6;++i){
+        const unsigned j=!p.elements?i:unsigned(p.elementsType)==0x1401U?
+            static_cast<const u8*>(p.elements)[i]:static_cast<const u16*>(p.elements)[i];
+        if(j>=p.verticesCount)return false;
+        const auto&v=p.vertices[j];
+        if(v.modify || !std::isfinite(v.x) || !std::isfinite(v.y) ||
+           !(std::abs(v.w-m[15])<.03f && std::abs(v.z-m[14])<.03f))return false;
+        const float y=v.y*sy/v.w;
+        minY=std::min(minY,y);maxY=std::max(maxY,y);
+    }
+    return std::abs(maxY-minY-48.f)<.1f;
+}
 template<typename Params> bool HudTriangles(const Params& p,bool lle=false){
     ObservePixelHudCanvas(p);
     if(!lle&&gSP.matrix.modelViewi<32&&gSharedPhase.orthographicWorld.Matches(&gSP.matrix.projection[0][0],gDP.colorImage.address))return gSharedPhase.orthographicWorld.NearPanel(p,&gSP.matrix.modelView[gSP.matrix.modelViewi][0][0]);

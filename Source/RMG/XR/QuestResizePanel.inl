@@ -9,11 +9,49 @@ bool CreateResizeChain(){
  }
  return true;
 }
+bool UploadPanelImage(QImage& image){
+#if QT_VERSION >= QT_VERSION_CHECK(6,9,0)
+ image=image.flipped(Qt::Vertical);
+#else
+ image=image.mirrored();
+#endif
+ GLuint panelImage=0;
+#ifdef RMG_XR_ASYNC_PRESENTER
+ if(xrPresenter.Enabled()){
+  panelImage=xrPresenter.Target(gl,::rmgxr::async_xr::Presenter::Panel);
+  if(!panelImage)return false;
+ }else
+#endif
+ {
+ uint32_t index=0;XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+ if(xrAcquireSwapchainImage(resizeSwapchain,&acquire,&index)!=XR_SUCCESS)return false;
+ XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wait.timeout=XR_INFINITE_DURATION;
+ if(xrWaitSwapchainImage(resizeSwapchain,&wait)!=XR_SUCCESS||index>=resizeImages.size())return false;
+ panelImage=resizeImages[index].image;
+ }
+ GLint active=0,texture=0,pbo=0,alignment=0,row=0,skipRows=0,skipPixels=0;
+ gl->glGetIntegerv(GL_ACTIVE_TEXTURE,&active);gl->glActiveTexture(GL_TEXTURE0);gl->glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+ gl->glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&pbo);gl->glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);gl->glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row);gl->glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skipRows);gl->glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skipPixels);
+ gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);gl->glPixelStorei(GL_UNPACK_ALIGNMENT,4);gl->glPixelStorei(GL_UNPACK_ROW_LENGTH,0);gl->glPixelStorei(GL_UNPACK_SKIP_ROWS,0);gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
+ gl->glBindTexture(GL_TEXTURE_2D,panelImage);gl->glTexSubImage2D(GL_TEXTURE_2D,0,0,0,768,192,GL_RGBA,GL_UNSIGNED_BYTE,image.constBits());
+ gl->glBindTexture(GL_TEXTURE_2D,texture);gl->glActiveTexture(active);gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,pbo);gl->glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);gl->glPixelStorei(GL_UNPACK_ROW_LENGTH,row);gl->glPixelStorei(GL_UNPACK_SKIP_ROWS,skipRows);gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS,skipPixels);
+#ifdef RMG_XR_ASYNC_PRESENTER
+ if(!xrPresenter.Enabled())
+#endif
+ {
+  // Async panel publication flushes after placing its ready fence.
+  gl->glFlush();
+  XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};if(xrReleaseSwapchainImage(resizeSwapchain,&release)!=XR_SUCCESS)return false;
+ }
+ return true;
+}
+#include "PerformancePanel.inl"
 #include "QuestQuickPanel.inl"
 bool PrepareQuestResizePanel(XrCompositionLayerQuad&quad,unsigned reservedLayers=2){
  if(!questResize.Target()||resizePanelFailed||sessionState!=XR_SESSION_STATE_FOCUSED)return false;
  const auto fail=[&](){resizePanelFailed=true;CancelQuickSettings();questResize.Reset();questActions.SetEditing(false);LogWarning("1.10B Quest sizing panel unavailable; edit mode stopped, gameplay retained.");return false;};
  if(reservedLayers>=resizeMaxLayers||!CreateResizeChain())return fail();
+ uploadedLevel=0;
  const char*targets[]={"","WORLD","HUD","BACKGROUND","ALL"};const int target=questResize.Target();
  QImage image(768,192,QImage::Format_RGBA8888_Premultiplied);image.fill(Qt::transparent);
  {QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing,!directMrMode);painter.setPen(Qt::NoPen);painter.setBrush(QColor(15,22,32,directMrMode?255:238));painter.drawRoundedRect(0,0,768,192,18,18);
@@ -49,39 +87,7 @@ bool PrepareQuestResizePanel(XrCompositionLayerQuad&quad,unsigned reservedLayers
       paperBattle.active?"RT: VR settings  >  Save Battle Settings      A: Save layout only":"RT: VR settings  >  Save Field Settings");
   }
  }
-#if QT_VERSION >= QT_VERSION_CHECK(6,9,0)
- image=image.flipped(Qt::Vertical);
-#else
- image=image.mirrored();
-#endif
- GLuint panelImage=0;
-#ifdef RMG_XR_ASYNC_PRESENTER
- if(xrPresenter.Enabled()){
-  panelImage=xrPresenter.Target(gl,::rmgxr::async_xr::Presenter::Panel);
-  if(!panelImage)return fail();
- }else
-#endif
- {
- uint32_t index=0;XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
- if(xrAcquireSwapchainImage(resizeSwapchain,&acquire,&index)!=XR_SUCCESS)return fail();
- XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wait.timeout=XR_INFINITE_DURATION;
- if(xrWaitSwapchainImage(resizeSwapchain,&wait)!=XR_SUCCESS||index>=resizeImages.size())return fail();
- panelImage=resizeImages[index].image;
- }
- GLint active=0,texture=0,pbo=0,alignment=0,row=0,skipRows=0,skipPixels=0;
- gl->glGetIntegerv(GL_ACTIVE_TEXTURE,&active);gl->glActiveTexture(GL_TEXTURE0);gl->glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
- gl->glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&pbo);gl->glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);gl->glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row);gl->glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skipRows);gl->glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skipPixels);
- gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);gl->glPixelStorei(GL_UNPACK_ALIGNMENT,4);gl->glPixelStorei(GL_UNPACK_ROW_LENGTH,0);gl->glPixelStorei(GL_UNPACK_SKIP_ROWS,0);gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
- gl->glBindTexture(GL_TEXTURE_2D,panelImage);gl->glTexSubImage2D(GL_TEXTURE_2D,0,0,0,768,192,GL_RGBA,GL_UNSIGNED_BYTE,image.constBits());
- gl->glBindTexture(GL_TEXTURE_2D,texture);gl->glActiveTexture(active);gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,pbo);gl->glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);gl->glPixelStorei(GL_UNPACK_ROW_LENGTH,row);gl->glPixelStorei(GL_UNPACK_SKIP_ROWS,skipRows);gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS,skipPixels);
-#ifdef RMG_XR_ASYNC_PRESENTER
- if(!xrPresenter.Enabled())
-#endif
- {
-  // Async panel publication flushes after placing its ready fence.
-  gl->glFlush();
-  XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};if(xrReleaseSwapchainImage(resizeSwapchain,&release)!=XR_SUCCESS)return fail();
- }
+ if(!UploadPanelImage(image))return fail();
  quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;quad.space=viewSpace;quad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
  quad.subImage.swapchain=resizeSwapchain;quad.subImage.imageRect.extent={768,192};quad.pose.orientation.w=1;quad.pose.position={0,-.32f,-1.4f};quad.size={1.05f,.2625f};return true;
 }

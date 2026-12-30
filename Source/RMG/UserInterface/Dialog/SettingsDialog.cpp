@@ -41,6 +41,7 @@
 #include <RMG-Core/CachedRomHeaderAndSettings.hpp>
 #include <RMG-Core/Directories.hpp>
 #include <RMG-Core/Emulation.hpp>
+#include <RMG-Core/Netplay.hpp>
 #include <RMG-Core/Settings.hpp>
 #include <RMG-Core/XRInput.hpp>
 #include <RMG-Core/VRSettings.hpp>
@@ -162,7 +163,46 @@ SettingsDialog::SettingsDialog(QWidget *parent, QString file) : QDialog(parent)
     xrSettingsTabs->addTab(vrScrollArea,tr("VR Settings"));
     vrFixesWidget=new Widget::VRFixesWidget(gameSection,showGameSettings?QString::fromStdString(currentGameSettings.GoodName):QString(),xrSettingsTabs);
     vrFixesWidget->setObjectName("xrFixesPage");
-    xrSettingsTabs->addTab(vrFixesWidget,tr("Culling && Fixes"));
+    vrFixesWidget->BindLive([md5=gameSection](int mode,int token){
+        return CoreSetLiveVisibility(md5,mode,token);
+    });
+    vrFixesWidget->BindLiveRates(
+        [md5=gameSection](int rate,int token){return CoreSetLiveGameFPS(md5,rate,token);},
+        [md5=gameSection](int rate,int token){return CoreSetLiveInterpolationFPS(md5,rate,token);});
+    vrFixesWidget->BindLiveScenes(
+        [md5=gameSection](int enabled,int token){return CoreSetLiveBKScenes(md5,enabled,token);},
+        [md5=gameSection]{
+            CoreRomSettings current;
+            return CoreHasRomOpen() && CoreGetCurrentRomSettings(current) && current.MD5==md5
+                ? CoreLiveBKScenes() : -1;
+        });
+#ifdef RMG_XR
+    const auto previewGame=[md5=gameSection] {
+        CoreRomSettings current;
+        return CoreHasRomOpen() && CoreGetCurrentRomSettings(current) && current.MD5==md5;
+    };
+    vrFixesWidget->BindOverlay(
+        [previewGame](int level,int undo){ return previewGame() ? XR::SetLivePerformanceOverlay(level,undo) : 0; },
+        [previewGame,md5=gameSection]{
+            Widget::VRFixesWidget::LiveChoices p;
+            if(!previewGame())return p;
+            p.overlay=XR::GetLivePerformanceOverlay();
+            if(CoreHasInitNetplay())return p;
+            if(auto read=CoreFrameStatsReader()){
+                rmgxr_frame_stats stats{};
+                read(&stats);
+                p.game=stats.game_mode;
+                p.culling=stats.visibility;
+            }
+            if(RMGVRFixes::SupportsInterpolation(md5))p.interpolation=CoreLiveInterpolationFPS();
+            return p;
+        });
+#endif
+    auto* fixesScroll=new QScrollArea(xrSettingsTabs);
+    fixesScroll->setWidgetResizable(true);
+    fixesScroll->setFrameShape(QFrame::NoFrame);
+    fixesScroll->setWidget(vrFixesWidget);
+    xrSettingsTabs->addTab(fixesScroll,tr("Culling && Fixes"));
     xrSettingsTabs->addTab(xrMixedRealityPage,tr("Mixed Reality"));
 #ifdef RMG_XR
     auto* hunterPage = new QScrollArea(xrSettingsTabs);
@@ -257,6 +297,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, QString file) : QDialog(parent)
 SettingsDialog::~SettingsDialog(void)
 {
 #ifdef RMG_XR
+    if(vrFixesWidget)vrFixesWidget->RevertPreview();
     if (this->xrLiveTuningReady && !this->xrLiveTuningCommitted)
     {
         // A headset save may have completed since the last 100 ms UI poll.
@@ -298,6 +339,7 @@ void SettingsDialog::ShowShaderHunter(){
 void SettingsDialog::done(int result){
 #ifdef RMG_XR
     if(xrHunterPanel&&!xrHunterPanel->confirmDiscardEdits())return;
+    if(result==QDialog::Rejected && vrFixesWidget)vrFixesWidget->RevertPreview();
 #endif
     QDialog::done(result);
 }
@@ -2243,6 +2285,7 @@ void SettingsDialog::syncQuestSizing(bool initial){
     const auto quick=XR::quest::LiveQuickSettings();
     const bool headsetSaved=quick.savedRevision && quick.savedRevision!=questQuickSavedSeen;
     questQuickSavedSeen=quick.savedRevision;
+    if(vrFixesWidget && active.MD5==gameSection)vrFixesWidget->SyncPerformance(headsetSaved);
     if(initial || headsetSaved){
         initialMrMode=quick.mr;initialMrHide=quick.hideBackdrop;
     }

@@ -33,6 +33,7 @@
 #include "api/m64p_types.h"
 #include "api/callbacks.h"
 #include "main/main.h"
+#include "main/RmgXrTooieCycles.h"
 #include "main/rom.h"
 #include "device/memory/memory.h"
 #include "device/r4300/cached_interp.h"
@@ -2923,6 +2924,21 @@ static void invalidate_all_pages(void)
   tlb_speed_hacks();
 }
 
+#ifndef RECOMP_DBG
+/* The clock divider and shift are constants in translated instructions.
+ * Ordinary invalidation can resurrect dirty blocks if guest code matches.
+ * On a live timing change drop those too, then resume at the VI boundary
+ * through the dispatcher. Leave the executing code buffer mapped. */
+void new_dynarec_retire_timing_blocks(void)
+{
+    invalidate_all_pages();
+    memset(hash_table,0,sizeof(hash_table));
+    memset(restore_candidate,0,sizeof(restore_candidate));
+    for (unsigned page=0;page<4096;++page) ll_clear(jump_dirty+page);
+    g_dev.r4300.new_dynarec_hot_state.pending_exception=1;
+}
+#endif
+
 void invalidate_cached_code_new_dynarec(struct r4300_core* r4300, uint32_t address, size_t size)
 {
     size_t i;
@@ -4460,6 +4476,22 @@ static void emit_extjump_ds(intptr_t addr, int target)
   emit_extjump2(addr, target, (intptr_t)dyna_linker_ds);
 }
 
+/* Only during code generation. COP0 accesses use raw offsets inside
+ * a block, so leave their block and delay-slot accounting unchanged. */
+static int tooie_scale_exit(int i)
+{
+  if (CLOCK_DIVIDER!=1 || g_dev.r4300.cp0.count_per_op_denom_pot!=3 ||
+      !rmgxr_tooie_fixed_60() || ccadj[i]<0 || ccadj[i]>i) return 0;
+  for (int j=i-ccadj[i]; j<=i+1 && j<slen; ++j)
+    if (itype[j]==COP0) return 0;
+  return 1;
+}
+
+static int direct_exit_ticks(int i)
+{
+  return tooie_scale_exit(i) ? rmgxr_tooie_block_ticks(ccadj[i]) : ccadj[i]+2;
+}
+
 static void do_cc(int i,signed char i_regmap[],int *adj,int addr,int taken,int invert)
 {
   int count;
@@ -4495,7 +4527,12 @@ static void do_cc(int i,signed char i_regmap[],int *adj,int addr,int taken,int i
     emit_jmp(0);
   }
   else if(*adj==0||invert) {
-    if(g_dev.r4300.cp0.count_per_op_denom_pot) {
+    /* This path records zero deferred ticks in CC_STUB. Internal
+     * targets with a pending adjustment retain their original cost. */
+    if(*adj==0 && tooie_scale_exit(i)) {
+      count=rmgxr_tooie_block_ticks(count)-2;
+    }
+    else if(g_dev.r4300.cp0.count_per_op_denom_pot) {
       count += (1 << g_dev.r4300.cp0.count_per_op_denom_pot) - 1;
       count >>= g_dev.r4300.cp0.count_per_op_denom_pot;
     }
@@ -7250,7 +7287,7 @@ static void rjump_assemble(int i,struct regstat *i_regs)
   //do_cc(i,branch_regs[i].regmap,&adj,-1,TAKEN);
   //if(adj) emit_addimm(cc,2*(ccadj[i]+2-adj),cc); // ??? - Shouldn't happen
   //assert(adj==0);
-  emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),HOST_CCREG);
+  emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),HOST_CCREG);
   add_stub(CC_STUB,(intptr_t)out,jump_vaddr_reg[rs],0,i,-1,TAKEN,0);
   emit_jns(0);
   //load_regs_bt(branch_regs[i].regmap,branch_regs[i].is32,branch_regs[i].dirty,-1);
@@ -7374,7 +7411,7 @@ static void cjump_assemble(int i,struct regstat *i_regs)
       }
     }
     else if(nop) {
-      emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),cc);
+      emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),cc);
       intptr_t jaddr=(intptr_t)out;
       emit_jns(0);
       add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,NOTTAKEN,0);
@@ -7646,7 +7683,7 @@ static void cjump_assemble(int i,struct regstat *i_regs)
       if(cc==-1&&!likely[i]) {
         // Cycle count isn't in a register, temporarily load it then write it out
         emit_loadreg(CCREG,HOST_CCREG);
-        emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),HOST_CCREG);
+        emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),HOST_CCREG);
         intptr_t jaddr=(intptr_t)out;
         emit_jns(0);
         add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,NOTTAKEN,0);
@@ -7655,7 +7692,7 @@ static void cjump_assemble(int i,struct regstat *i_regs)
       else{
         cc=get_reg(i_regmap,CCREG);
         assert(cc==HOST_CCREG);
-        emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),cc);
+        emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),cc);
         intptr_t jaddr=(intptr_t)out;
         emit_jns(0);
         add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,likely[i]?NULLDS:NOTTAKEN,0);
@@ -7766,7 +7803,7 @@ static void sjump_assemble(int i,struct regstat *i_regs)
       }
     }
     else if(nevertaken) {
-      emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),cc);
+      emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),cc);
       intptr_t jaddr=(intptr_t)out;
       emit_jns(0);
       add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,NOTTAKEN,0);
@@ -7964,7 +8001,7 @@ static void sjump_assemble(int i,struct regstat *i_regs)
       if(cc==-1&&!likely[i]) {
         // Cycle count isn't in a register, temporarily load it then write it out
         emit_loadreg(CCREG,HOST_CCREG);
-        emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),HOST_CCREG);
+        emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),HOST_CCREG);
         intptr_t jaddr=(intptr_t)out;
         emit_jns(0);
         add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,NOTTAKEN,0);
@@ -7973,7 +8010,7 @@ static void sjump_assemble(int i,struct regstat *i_regs)
       else{
         cc=get_reg(i_regmap,CCREG);
         assert(cc==HOST_CCREG);
-        emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),cc);
+        emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),cc);
         intptr_t jaddr=(intptr_t)out;
         emit_jns(0);
         add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,likely[i]?NULLDS:NOTTAKEN,0);
@@ -8170,7 +8207,7 @@ static void fjump_assemble(int i,struct regstat *i_regs)
       if(cc==-1&&!likely[i]) {
         // Cycle count isn't in a register, temporarily load it then write it out
         emit_loadreg(CCREG,HOST_CCREG);
-        emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),HOST_CCREG);
+        emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),HOST_CCREG);
         intptr_t jaddr=(intptr_t)out;
         emit_jns(0);
         add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,NOTTAKEN,0);
@@ -8179,7 +8216,7 @@ static void fjump_assemble(int i,struct regstat *i_regs)
       else{
         cc=get_reg(i_regmap,CCREG);
         assert(cc==HOST_CCREG);
-        emit_addimm_and_set_flags(CLOCK_DIVIDER*(ccadj[i]+2),cc);
+        emit_addimm_and_set_flags(CLOCK_DIVIDER*direct_exit_ticks(i),cc);
         intptr_t jaddr=(intptr_t)out;
         emit_jns(0);
         add_stub(CC_STUB,jaddr,(intptr_t)out,0,i,start+i*4+8,likely[i]?NULLDS:NOTTAKEN,0);

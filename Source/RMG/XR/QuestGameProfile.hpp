@@ -2,8 +2,25 @@
 #include "QuestQuickSettings.hpp"
 #include "PaperBattleProfile.hpp"
 #include <RMG-Core/VRSettings.hpp>
+#include <RMG-Core/VRFixes.hpp>
 
 namespace XR::quest {
+// Performance choices are per ROM, independent of the field/battle layout.
+// Unavailable live controls must not overwrite a profile during netplay.
+inline bool SavePerformance(const std::string& section,const PerformanceOptions& p){
+    using Id=SettingsID;
+    // Use the section captured at Save time, even if another ROM is now open.
+    std::string_view game;
+    for(const auto* rom:{RMGVRFixes::DK64US,RMGVRFixes::KazooieUS,RMGVRFixes::TooieUS})
+        if(section==RMGVRSettings::ProfileSection(rom))game=rom;
+    const bool banjo=RMGVRFixes::SupportsGameFPS(game);
+    return CoreSettingsSetValue(Id::GUI_XR_PerformanceOverlay,section,p.overlay) &&
+        (!banjo || p.game==-2 || CoreSettingsSetValue(Id::GUI_XR_GameFPS,section,p.game)) &&
+        (!banjo || p.scenes<0 || CoreSettingsSetValue(RMGVRFixes::SceneSetting(game),section,p.scenes)) &&
+        (!RMGVRFixes::SupportsInterpolation(game) || p.interpolation==-2 ||
+         CoreSettingsSetValue(Id::GUI_XR_InterpolationFPS,section,p.interpolation)) &&
+        RMGVRFixes::SaveCulling(game,section,p.culling);
+}
 // Battle saves never enable, seed or update the field profile.
 inline bool SaveBattleProfile(const std::string& section,const QuickSettings& q,const ResizeSizes& sizes){
     if(section.empty() || section==RMGVRSettings::ProfileSection({}))return false;
@@ -12,7 +29,7 @@ inline bool SaveBattleProfile(const std::string& section,const QuickSettings& q,
     const bool existed=CoreSettingsSectionExists(section);
     if(CoreSettingsSetValue(SettingsID::GUI_XR_PaperBattleOptions,section,options) &&
        CoreSettingsSetValue(SettingsID::GUI_XR_PaperBattleLayout,section,pose) &&
-       CoreSettingsSaveSection(section))return true;
+       SavePerformance(section,q.performance) && CoreSettingsSaveSection(section))return true;
     if(existed)CoreSettingsRevertSection(section);
     else CoreSettingsDeleteSection(section);
     return false;
@@ -26,7 +43,7 @@ inline bool SaveGameProfile(const std::string& section, const QuickSettings& opt
     if (section.empty() || section == RMGVRSettings::ProfileSection({})) return false;
     const bool existed = CoreSettingsSectionExists(section);
     const bool independent = existed && CoreSettingsGetBoolValue(Id::GUI_XR_UseGameProfile, section);
-    bool ok = true;
+    bool ok = SavePerformance(section,options.performance);
     const auto set = [&](Id id, auto value) {
         if (ok) ok = CoreSettingsSetValue(id, section, value);
     };

@@ -39,6 +39,27 @@ int main(){
  flags.SetInteger(7,Slot::ScreenDepth,0,[](unsigned,const char*){return -1;},upload);assert(uploads==11);
  flags.Register(9);for(unsigned i=10;i<1035;++i)flags.Register(i);
  for(unsigned i=0;i<2;++i)flags.SetInteger(9,Slot::ScreenDepth,0,flagQuery,upload);assert(uploads==13);
+ // Layer support is queried once per linked program, including absent uniforms.
+ Cache layers;unsigned layerQueries=0;int layerLocation=0;
+ auto queryLayer=[&](unsigned id,const char* name){
+  assert(id==77&&std::string(name)=="uRMGXRLayerBase");
+  ++layerQueries;return layerLocation;
+ };
+ for(int location:{0,-1,12}){
+  layers.Register(77);layerLocation=location;
+  for(int n=0;n<1000;++n)assert(layers.Get(77,Slot::LayerBase,queryLayer)==location);
+ }
+ assert(layerQueries==3);
+ layers.Remove(77);
+ for(int n=0;n<2;++n)assert(layers.Get(77,Slot::LayerBase,queryLayer)==12);
+ assert(layerQueries==5);
+ // A layered draw selects both eyes immediately. Failed pairing keeps the
+ // scalar gate, and separate eye passes retain their individual selectors.
+ static_assert(NativeCameraSelector(true,true,0,true)==6);
+ static_assert(NativeCameraSelector(true,false,0,true)==1);
+ static_assert(NativeCameraSelector(true,true,0,false)==4);
+ static_assert(NativeCameraSelector(true,true,1,false)==5);
+ static_assert(NativeCameraSelector(false,false,0,false)==0);
  // All new owned gates preserve transitions and skip identical requests.
  Cache gates;gates.Register(77);unsigned sent=0;
  for(auto slot:{Slot::NativeCameraEnabled,Slot::DirectProjectionEnabled,Slot::CloudEnabled,Slot::GradientEnabled,Slot::BackdropEdges}){

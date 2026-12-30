@@ -119,7 +119,10 @@
                <item>
                 <widget class="QCheckBox" name="checkForUpdatesCheckBox">
                  <property name="text">
-                  <string>Automatically update XRM64 on startup</string>
+                  <string>Check for updates on startup</string>
+                 </property>
+                 <property name="toolTip">
+                  <string>XRM64 asks before downloading and installing an update.</string>
                  </property>
                 </widget>
                </item>

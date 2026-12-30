@@ -3,6 +3,7 @@
 #define CRC32_POLYNOMIAL     0x04C11DB7U
 
 static unsigned int CRCTable[ 256 ];
+static u32 slices[7][256];
 
 static
 u32 Reflect( u32 ref, u32 ch )
@@ -13,7 +14,7 @@ u32 Reflect( u32 ref, u32 ch )
 	 // bit 1 for bit 6, etc.
 	 for (u32 i = 1; i < (ch + 1); ++i) {
 		  if(ref & 1)
-			value |= 1 << (ch - i);
+			value |= 1U << (ch - i);
 		  ref >>= 1;
 	 }
 	 return value;
@@ -30,6 +31,14 @@ void CRC_Init()
 
 		CRCTable[i] = Reflect( crc, 32U );
 	}
+	// Each slice advances a byte through one additional zero byte.
+	for (u32 i = 0; i < 256; ++i) {
+		crc = CRCTable[i];
+		for (auto &slice : slices) {
+			crc = (crc >> 8) ^ CRCTable[crc & 0xff];
+			slice[i] = crc;
+		}
+	}
 }
 
 u64 CRC_Calculate( u64 crc, const void * buffer, u32 count )
@@ -38,6 +47,18 @@ u64 CRC_Calculate( u64 crc, const void * buffer, u32 count )
 	u32 orig = crc32;
 
 	const u8 *p = reinterpret_cast<const u8*>(buffer);
+	// Slice the same reflected CRC by eight. Preserve texture cache keys,
+	// including chained seeds, unaligned TMEM, and a short final fragment.
+	while (count >= 8) {
+		crc32 = slices[6][u8(crc32) ^ p[0]] ^
+		        slices[5][u8(crc32 >> 8) ^ p[1]] ^
+		        slices[4][u8(crc32 >> 16) ^ p[2]] ^
+		        slices[3][u8(crc32 >> 24) ^ p[3]] ^
+		        slices[2][p[4]] ^ slices[1][p[5]] ^
+		        slices[0][p[6]] ^ CRCTable[p[7]];
+		p += 8;
+		count -= 8;
+	}
 	while (count--)
 		crc32 = (crc32 >> 8) ^ CRCTable[(crc32 & 0xFF) ^ *p++];
 

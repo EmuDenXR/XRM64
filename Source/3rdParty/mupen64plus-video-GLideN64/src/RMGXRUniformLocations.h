@@ -8,8 +8,14 @@
 #include <utility>
 #include <initializer_list>
 namespace rmgxr::uniform_locations {
-enum class Slot:unsigned{BackdropEdges,CloudEnabled,DirectClipFromPlane,DirectProjectionEnabled,DirectSourceToNdc,EyeSign,GradientEnabled,NativeCameraEnabled,NativeClipFromGameClip,NativeSbsEnabled,ScreenDepth,StereoStrength,VisibleFraction,HudPass,BackgroundTexOffset,PrimitiveClipDepth,ScreenXYClip,SourceDepthMask,SourceDepthImage,SourceDepthScale,SourceDepthCompare,StereoWindow,StereoWindowScissor,HunterTint,Count};
-inline constexpr const char* Names[]={"uRMGXRBackdropEdges","uRMGXRCloudEnabled","uRMGXRDirectClipFromPlane","uRMGXRDirectProjectionEnabled","uRMGXRDirectSourceToNdc","uRMGXREyeSign","uRMGXRGradientEnabled","uRMGXRNativeCameraEnabled","uRMGXRNativeClipFromGameClip","uRMGXRNativeSbsEnabled","uRMGXRScreenDepth","uRMGXRStereoStrength","uRMGXRVisibleFraction","uRMGXRHudPass","uRMGXRBackgroundTexOffset","uRMGXRPrimitiveClipDepth","uRMGXRScreenXYClip","uRMGXRSourceDepthMask","uRMGXRSourceDepthImage","uRMGXRSourceDepthScale","uRMGXRSourceDepthCompare","uRMGXRStereoWindow","uRMGXRStereoWindowScissor","uRMGXRHunterTint"};
+enum class Slot:unsigned{BackdropEdges,CloudEnabled,DirectClipFromPlane,DirectProjectionEnabled,DirectSourceToNdc,EyeSign,GradientEnabled,NativeCameraEnabled,NativeClipFromGameClip,NativeSbsEnabled,ScreenDepth,StereoStrength,VisibleFraction,HudPass,BackgroundTexOffset,PrimitiveClipDepth,ScreenXYClip,SourceDepthMask,SourceDepthImage,SourceDepthScale,SourceDepthCompare,StereoWindow,StereoWindowScissor,HunterTint,LayerBase,Count};
+inline constexpr const char* Names[]={"uRMGXRBackdropEdges","uRMGXRCloudEnabled","uRMGXRDirectClipFromPlane","uRMGXRDirectProjectionEnabled","uRMGXRDirectSourceToNdc","uRMGXREyeSign","uRMGXRGradientEnabled","uRMGXRNativeCameraEnabled","uRMGXRNativeClipFromGameClip","uRMGXRNativeSbsEnabled","uRMGXRScreenDepth","uRMGXRStereoStrength","uRMGXRVisibleFraction","uRMGXRHudPass","uRMGXRBackgroundTexOffset","uRMGXRPrimitiveClipDepth","uRMGXRScreenXYClip","uRMGXRSourceDepthMask","uRMGXRSourceDepthImage","uRMGXRSourceDepthScale","uRMGXRSourceDepthCompare","uRMGXRStereoWindow","uRMGXRStereoWindowScissor","uRMGXRHunterTint","uRMGXRLayerBase"};
+// Only a successful matrix pair can select both layers in one draw.
+inline constexpr int NativeCameraSelector(bool active,bool paired,unsigned eye,bool layered){
+ if(!active)return 0;
+ if(!paired)return 1;
+ return layered ? 6 : 4+int(eye);
+}
 // Cache locations only for registered linked combiner lifetimes. Unregistered
 // special programs always query directly; missing uniforms (-1) are cached too.
 class Cache {

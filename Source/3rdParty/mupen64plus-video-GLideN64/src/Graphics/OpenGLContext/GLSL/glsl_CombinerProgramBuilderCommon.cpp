@@ -1,6 +1,8 @@
 #include "glsl_CombinerProgramBuilderCommon.h"
 
 #include "../RMGXRDirectProjectionShader.h"
+#include <RMGXRBanjoDraw.h>
+#include <N64.h>
 #include <iomanip> // for setprecision
 #include <assert.h>
 #include <Log.h>
@@ -1423,7 +1425,7 @@ GLuint _createVertexShader(const ShaderPart* _header, const ShaderPart* _body, c
 	_header->write(ssShader);
 	_body->write(ssShader);
 	_footer->write(ssShader);
-	const std::string strShader(rmgxr::DirectProjectionVertex(ssShader.str()));
+	const std::string strShader(rmgxr::DirectProjectionVertex(ssShader.str(), rmgxr::stereo_draw::LayeredRequested(HEADER)));
 	const GLchar * strShaderData = strShader.data();
 
 	GLuint shader_object = glCreateShader(GL_VERTEX_SHADER);

@@ -280,12 +280,6 @@ unsigned int clipW(const SPVertex ** _vsrc, SPVertex * _vdst)
 // --------------------------------------------------------------------------------------------------------------------
 void clipInHomogeneousSpace(SPVertex * _pVertices, std::vector<SPVertex> & _vResult, int _clipPlane)
 {
-	if (_clipPlane == 5 && GBI.isNoN()) {
-		// Skip near plane clipping
-		clipInHomogeneousSpace(_pVertices, _vResult, _clipPlane + 1);
-		return;
-	}
-
 	graphics::CombinerProgram * pCurrCmb = currentCombiner();
 	const bool usesColor = pCurrCmb->usesShade();
 	const bool usesTexture = pCurrCmb->usesTexture();
@@ -353,7 +347,12 @@ void clipInHomogeneousSpace(SPVertex * _pVertices, std::vector<SPVertex> & _vRes
 	};
 
 
-	if (_clipPlane >= 1 && _clipPlane <= 6) {
+	// Keep the original plane order and interpolation. Only a split needs
+	// another call. Fully accepted planes and single surviving triangles
+	// reuse the same stack frame and combiner state.
+	for (; _clipPlane >= 1 && _clipPlane <= 6; ++_clipPlane) {
+		if (_clipPlane == 5 && GBI.isNoN())
+			continue;
 		unsigned int fifocp, fbcp, fbcpc = 0; // fragment in front of clip plane, fragment behind clip plane, fragments behind clip plane count
 
 		// visibility testing
@@ -452,8 +451,6 @@ void clipInHomogeneousSpace(SPVertex * _pVertices, std::vector<SPVertex> & _vRes
 
 			clipVertex(Vertex3, Vertex1, t1);
 			clipVertex(Vertex3, Vertex2, t2);
-
-			clipInHomogeneousSpace(_pVertices, _vResult, _clipPlane + 1);
 		} else if (fbcpc == 1) {
 			unsigned int if1 = (fbcp + 1) % 3, if2 = (fbcp + 2) % 3;
 
@@ -522,10 +519,10 @@ void clipInHomogeneousSpace(SPVertex * _pVertices, std::vector<SPVertex> & _vRes
 
 			clipInHomogeneousSpace(_pVertices, _vResult, _clipPlane + 1);
 			clipInHomogeneousSpace(NewVertices, _vResult, _clipPlane + 1);
-		} else if (fbcpc == 0) {
-			clipInHomogeneousSpace(_pVertices, _vResult, _clipPlane + 1);
+			return;
 		}
-	} else if (_clipPlane == 7) {
+	}
+	if (_clipPlane == 7) {
 		for (int i = 0; i < 3; ++i)
 			_vResult.push_back(_pVertices[i]);
 	}

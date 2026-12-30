@@ -24,7 +24,7 @@ static const rmgxr_cull_profile rmgxr_tooie_camera = {
  * under sustained load, then wait for spare room. Ignore audio samples.
  * The gap between the thresholds avoids toggling when the list shrinks
  * as a result of decreasing the margin. */
-typedef struct { unsigned compact, streak, heavy, settle; } rmgxr_tooie_load;
+typedef struct { unsigned compact, streak, heavy, settle, scene, tripped; } rmgxr_tooie_load;
 static int rmgxr_tooie_range(rmgxr_tooie_load *load, unsigned used)
 {
     if (used) {
@@ -51,6 +51,25 @@ static int rmgxr_tooie_range(rmgxr_tooie_load *load, unsigned used)
     }
     return load->heavy ? 3 : load->compact ? 2 : 1;
 }
+/* Switching directly from the wide range to stock culling can remove
+ * most of the terrain when looking away from the original camera. Shed
+ * distance before the 2660-command guard instead of waiting up to 12 VIs.
+ * If a list does trip the guard, retry only the dense tier in that room.
+ * Never interpret a short audio-only gap as a room change or a trip. */
+static int rmgxr_tooie_adaptive(rmgxr_tooie_load *load, unsigned scene,
+                                unsigned used, int allowed)
+{
+    if (scene && scene!=load->scene) {
+        load->scene=scene;
+        load->tripped=0;
+    }
+    if (used>=2660U) load->tripped=1;
+    if (used>=2300U || load->tripped) {
+        load->heavy=load->compact=1;
+        load->settle=load->streak=0;
+    }
+    return allowed ? rmgxr_tooie_range(load,used) : 0;
+}
 /* Keep side scenery in the compact tier. Restore old save states
  * through the same full-window verifier before selecting either tier. */
 static const rmgxr_cull_patch rmgxr_tooie_compact_planes[] = {
@@ -68,7 +87,7 @@ static int rmgxr_tooie_select(const rmgxr_cull_profile *normal,
     void (*invalidate)(void *,uint32_t,size_t),void *opaque)
 {
     rmgxr_cull_profile compact=*normal;
-    const int wantCompact=mode==2 || mode==3;
+    const int wantCompact=mode==2 || mode==3 || mode==5;
     int hasCompact=0, legacy=RMGXR_CULL_IDLE, result;
     size_t i;
     compact.patches=rmgxr_tooie_compact_planes;
@@ -225,6 +244,25 @@ static int rmgxr_tooie_revert_variant(const rmgxr_cull_profile *profile,
     return rmgxr_cull_apply(&prior,ram,bytes,md5,0,invalidate,opaque);
 }
 
+/* In the dense fixed tier, leave the game's distance getter intact.
+ * Keep the terrain, traversal, model and wide-plane fixes. The range
+ * is last so the same verified group can roll back on any failure. */
+static int rmgxr_tooie_draw(const rmgxr_cull_profile *const *draw, size_t count,
+    uint32_t *ram, size_t bytes, const char *md5, int mode,
+    void (*invalidate)(void *, uint32_t, size_t), void *opaque)
+{
+    if (mode==6 && count) {
+        const rmgxr_cull_profile *range=draw[count-1];
+        const int ready=banjo_window_ready(range,ram,bytes);
+        if (ready<=0 || rmgxr_cull_apply(range,ram,bytes,md5,0,invalidate,opaque)<0) {
+            banjo_apply_group(draw,count,ram,bytes,md5,0,invalidate,opaque);
+            return ready<=0 ? ready : RMGXR_CULL_SIGNATURE_REFUSED;
+        }
+        --count;
+    }
+    return banjo_apply_group(draw,count,ram,bytes,md5,mode!=0,invalidate,opaque);
+}
+
 static int rmgxr_tooie_tick(uint32_t *ram, size_t bytes, const char *md5, int enabled,
     void (*invalidate)(void *, uint32_t, size_t), void *opaque)
 {
@@ -232,7 +270,7 @@ static int rmgxr_tooie_tick(uint32_t *ram, size_t bytes, const char *md5, int en
     rmgxr_cull_profile range=rmgxr_tooie_distance;
     rmgxr_cull_patch compact[sizeof(rmgxr_tooie_range_words)/sizeof(rmgxr_tooie_range_words[0])];
     const rmgxr_cull_profile *const draw[]={
-        &rmgxr_tooie_boxes,&rmgxr_tooie_traversal,&range,&rmgxr_tooie_model
+        &rmgxr_tooie_boxes,&rmgxr_tooie_traversal,&rmgxr_tooie_model,&range
     };
     const size_t count=sizeof(draw)/sizeof(draw[0]);
     int result,extra;
@@ -244,16 +282,18 @@ static int rmgxr_tooie_tick(uint32_t *ram, size_t bytes, const char *md5, int en
         legacy=rmgxr_cull_apply(&rmgxr_tooie_model_old,ram,bytes,md5,0,invalidate,opaque);
         if (legacy<0) return legacy;
     }
-    if(enabled>=2){
+    if(enabled>=2 && enabled!=6){
         memcpy(compact,rmgxr_tooie_range_words,sizeof(compact));
         /* Fixed wide angles with 11/8 range avoid a known 3/2
          * guard trip in the first outdoor scene. */
-        compact[0].replacement=enabled==4?0x3c013fb0U:enabled==3?0x3c013f90U:0x3c013f9cU;
+        /* A light compact view can afford one extra sixteenth of
+         * distance without switching back to the wide camera planes. */
+        compact[0].replacement=enabled==5?0x3c013fa4U:enabled==4?0x3c013fb0U:enabled==3?0x3c013f90U:0x3c013f9cU;
         range.patches=compact;
     }
     if(ram && bytes>=0xe42c4U){
         uint32_t factor=ram[0xe42c0U/4];
-        if(factor==0x3c013fb0U || factor==0x3c013f90U || factor==0x3c013f98U || factor==0x3c013f9cU || factor==0x3c013fc0U){
+        if(factor==0x3c013fa4U || factor==0x3c013fb0U || factor==0x3c013f90U || factor==0x3c013f98U || factor==0x3c013f9cU || factor==0x3c013fc0U){
             result=rmgxr_tooie_revert_variant(&range,ram,bytes,md5,factor,invalidate,opaque);
             if(result==RMGXR_CULL_RESTORED)legacy=result;
         }
@@ -261,7 +301,7 @@ static int rmgxr_tooie_tick(uint32_t *ram, size_t bytes, const char *md5, int en
     result=rmgxr_tooie_revert_variant(&rmgxr_tooie_boxes,ram,bytes,md5,
         0x3c01459cU,invalidate,opaque);
     if(result==RMGXR_CULL_RESTORED)legacy=result;
-    extra=banjo_apply_group(draw,count,ram,bytes,md5,enabled!=0,invalidate,opaque);
+    extra=rmgxr_tooie_draw(draw,count,ram,bytes,md5,enabled,invalidate,opaque);
     result=rmgxr_tooie_select(&rmgxr_tooie_camera,ram,bytes,md5,extra>0?enabled:0,invalidate,opaque);
     if(enabled && result<=0 && extra>0)
         banjo_apply_group(draw,count,ram,bytes,md5,0,invalidate,opaque);

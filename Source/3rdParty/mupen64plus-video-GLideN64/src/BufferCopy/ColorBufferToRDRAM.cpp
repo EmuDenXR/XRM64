@@ -17,6 +17,7 @@
 #include <Graphics/ColorBufferReader.h>
 #include <DisplayWindow.h>
 #include "BlueNoiseTexture.h"
+#include "RMGXRBlueNoise16.h"
 
 using namespace graphics;
 
@@ -217,7 +218,8 @@ void ColorBufferToRDRAM::_copy(u32 _startAddress, u32 _endAddress, bool _sync)
 		if (gDP.m_subscreen) {
 			copyWhiteToRDRAM(m_pCurFrameBuffer);
 			gDP.m_subscreen = false;
-		} else
+		} else if (!rmgxr::blue_noise_16::tryCopy(config, ptr_src, ptr_dst, width, height, numPixels,
+				_startAddress, m_pCurFrameBuffer->m_startAddress, m_blueNoiseIdx))
 			writeToRdram<u32, u16>(ptr_src, ptr_dst, &ColorBufferToRDRAM::_RGBAtoRGBA16, dummyTester<u32>, 1, width, height, numPixels, _startAddress, m_pCurFrameBuffer->m_startAddress, m_pCurFrameBuffer->m_size);
 	} else if (m_pCurFrameBuffer->m_size == G_IM_SIZ_8b) {
 		u8 *ptr_src = (u8*)pPixels;

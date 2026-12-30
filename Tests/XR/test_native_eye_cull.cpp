@@ -92,7 +92,64 @@ static void testPaperActors()
  p.elementsCount=3;
  {Scope nested(p);assert(!actor());}
 }
-int main(){testPaperActors();using namespace rmgxr::eye_cull;std::array<Matrix,2>m{identity(),identity()};assert((Visible(m)==std::array<bool,2>{true,true}));
+static void testRepeatedReferences()
+{
+ using namespace rmgxr::eye_cull;
+ SPVertex vertices[66]{};
+ for(auto& v:vertices){v.w=1;v.x=4;}
+ const std::array<Matrix,2> matrices{identity(),identity()};
+ const std::array<bool,2> rejected{false,false}, kept{true,true};
+ // No aliasing of vertex 0 with 64, or 1 with 65. The repeated references
+ // are valid again on the next draw even if the vertex slots have changed.
+ unsigned short indices[]{0,63,1,63,1,0,0,63,64,1,65,1};
+ Params indexed{vertices,66,indices,12,0x1403};
+ Scope scope(indexed);
+ assert(Visible(matrices)==rejected);
+ for(unsigned i : {0u,1u,63u,64u,65u}){
+  vertices[i].x=0;
+  assert(Visible(matrices)==kept);
+  vertices[i].x=4;
+  assert(Visible(matrices)==rejected);
+ }
+ indices[11]=66;
+ assert(Visible(matrices)==kept);
+ unsigned char shortIndices[]{1,1,63,63,1,65};
+ Params bytes{vertices,66,shortIndices,6,0x1401};
+ Scope inner(bytes);
+ assert(Visible(matrices)==rejected);
+ vertices[65].modify=1;
+ assert(Visible(matrices)==kept);
+}
+static void testLastPlane(){
+ using namespace rmgxr::eye_cull;
+ SPVertex v[4]{};
+ for(auto& point:v)point.w=1;
+ unsigned short indices[]{0,1,2,2,1,3};
+ Params batch{v,4,indices,6,0x1403};
+ Scope scope(batch);
+ const std::array<bool,2> rejected{false,false},left{true,false},right{false,true},both{true,true};
+ for(unsigned axis=0;axis<3;++axis)for(float sign:{-1.f,1.f}){
+  std::array<Matrix,2> eyes{identity(),identity()};
+  eyes[0][12+axis]=sign*2;eyes[1][12+axis]=-sign*2;
+  assert(Visible(eyes)==rejected);
+  // The two eyes retain opposite planes. Only the final index crosses
+  // into the two-percent guard band, on one side at a time.
+  auto& coord=axis==0?v[3].x:axis==1?v[3].y:v[3].z;
+  coord=-sign*.99f;assert(Visible(eyes)==left);
+  coord= sign*.99f;assert(Visible(eyes)==right);
+  coord=0;
+  // An off-axis invalid coordinate must still keep both eyes.
+  auto& other=axis==0?v[3].y:v[3].x;
+  other=std::numeric_limits<float>::infinity();
+  assert(Visible(eyes)==both);
+  other=0;
+ }
+ // Large cancelling terms still contribute to the rounding bound.
+ Matrix m{};m[0]=m[4]=1;m[12]=1.5f;m[15]=1;
+ v[3].x=1e6f;v[3].y=-1e6f;
+ assert(Visible({m,m})==both);
+}
+int main(){testLastPlane();testRepeatedReferences();testPaperActors();using namespace rmgxr::eye_cull;std::array<Matrix,2>m{identity(),identity()};assert((Visible(m)==std::array<bool,2>{true,true}));
  SPVertex v[4]{};for(auto&x:v){x.w=1;x.x=2;}Params p{v,3};
  {Scope scope(p);assert((Visible(m)==std::array<bool,2>{false,false}));
   for(auto&x:v)x.x=1.01f;assert((Visible(m)==std::array<bool,2>{true,true}));

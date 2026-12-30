@@ -11,6 +11,19 @@
 #define CORE_EMULATION_HPP
 
 #include <filesystem>
+#include "../3rdParty/mupen64plus-core/src/main/RmgXrFrameStats.h"
+#include <string>
+
+// Return a session-scoped undo token, or zero when live changes are unavailable.
+int CoreSetLiveVisibility(const std::string& md5, int mode, int undoToken=0);
+int CoreSetLiveGameFPS(const std::string& md5, int rate, int undoToken=0);
+int CoreSetLiveBKScenes(const std::string& md5, int enabled, int undoToken=0);
+int CoreLiveBKScenes(); // -1 outside a supported offline Banjo session.
+int CoreSetLiveInterpolationFPS(const std::string& md5, int rate, int undoToken=0);
+// -2 unavailable in this build/session, -1 unlimited, 0 off, otherwise 60 or 120.
+int CoreLiveInterpolationFPS();
+// Valid only while the current game is attached.
+rmgxr_read_frames CoreFrameStatsReader();
 
 enum class CoreEmulationState
 {

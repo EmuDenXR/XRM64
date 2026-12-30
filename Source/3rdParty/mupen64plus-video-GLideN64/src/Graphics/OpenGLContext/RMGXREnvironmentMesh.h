@@ -13,6 +13,15 @@ inline bool CinematicCrop(unsigned width,unsigned height,const float*scale,const
  for(float v:clip)if(!std::isfinite(v))return false;
  return clip[0]>=0&&clip[1]>1&&clip[2]<=width&&clip[3]<height-1&&clip[2]-clip[0]+1>=width*.9f&&clip[3]-clip[1]>=height*.5f&&std::abs(clip[0]+clip[2]-width)<=1&&std::abs(clip[1]+clip[3]-height)<=1;
 }
+// Full-width source viewport with its own matching, symmetric scissor.
+// The raster can be shorter than the logical display used for 2D panels.
+inline bool CenteredRaster(unsigned width,unsigned height,const float*scale,const float*centre,const std::array<float,4>&clip){
+ if(width<64||height<64||!scale||!centre)return false;
+ for(float v:clip)if(!std::isfinite(v))return false;
+ return std::abs(2*scale[0]-width)<=1&&std::abs(2*centre[0]-width)<=1&&std::abs(2*centre[1]-height)<=1&&
+  clip[0]==0&&clip[2]==width&&clip[1]>=0&&clip[3]<=height&&std::abs(clip[1]+clip[3]-height)<=1&&
+  clip[3]-clip[1]>=height*.5f&&std::abs(2*scale[1]-(clip[3]-clip[1]))<=1;
+}
 // Recognize a rigid image-plane roll, not a general world-object transform.
 // De-rolling both clip coordinates and viewing rays preserves a tiled sky's
 // rectangular source domain and its actual camera-bank orientation.
@@ -35,7 +44,7 @@ inline std::array<float,2> UnrollPoint(float x,float y,const float*p,const std::
 // A rigid sky model can cancel a translated game camera in the combined
 // matrix. Allow only numerical residue close to the camera origin, bounded
 // both by fixed-point cancellation error and a small fraction of near clip.
-inline bool CameraCancelled(const camera::Matrix&projection,const camera::Matrix&combined,const camera::Matrix&inverseLens){
+inline bool CameraCancelled(const camera::Matrix&projection,const camera::Matrix&combined,const camera::Matrix&inverseLens,bool fixedPointTranslation=false){
  for(float v:projection)if(!std::isfinite(v))return false;for(float v:combined)if(!std::isfinite(v))return false;for(float v:inverseLens)if(!std::isfinite(v))return false;
  const auto view=camera::Multiply(inverseLens,combined),sourceView=camera::Multiply(inverseLens,projection);
  float lengths[3]{};for(unsigned c=0;c<3;++c)for(unsigned r=0;r<3;++r)lengths[c]+=view[c*4+r]*view[c*4+r];
@@ -50,7 +59,16 @@ inline bool CameraCancelled(const camera::Matrix&projection,const camera::Matrix
  // the reconstructed homogeneous component. Express both residuals in game
  // units using the same camera-distance error bound, capped by near clip.
  // A fixed 1% homogeneous test incorrectly rejects valid distant cameras.
- const float tolerance=std::min(source*.00003f+scale*.00001f,nearDistance*.125f);
+ const float error=source*.00003f+scale*.00001f;
+ float tolerance=std::min(error,nearDistance*.125f);
+ // Tooie's sky translates by the camera position without changing the basis.
+ // A 16.16 error in clip W doubles in view space at lens scale 0.5.
+ // Bound the original X/Y/W error as well as the recovered near-plane error.
+ if(fixedPointTranslation&&centre>tolerance&&std::equal(projection.begin(),projection.begin()+12,combined.begin())){
+  const float x=combined[12],y=combined[13],w=combined[15];
+  if(x*x+y*y+w*w<=error*error)
+   tolerance=std::min(error*std::min(2.f,std::abs(inverseLens[14])),nearDistance*.125f);
+ }
  const float homogeneousTolerance=std::min(.05f,std::max(.01f,tolerance*std::abs(inverseLens[11])));
  return std::isfinite(tolerance)&&tolerance>0&&centre<=tolerance&&std::abs(view[15]-1)<=homogeneousTolerance;
 }
@@ -126,6 +144,22 @@ public:
   open=true;canvas=e.canvas;translatedCanvas=e.translatedCanvas;material=e.material;canvasW=e.minW;bounds=e.bounds;roll=e.roll;fixedDepth=e.fixedDepth;ndcDepth=e.ndcDepth;target=e.target;projection=e.projection;return true;
  }
 };
+// A finite dome must follow the world's placement even at miniature scales.
+// Its no-depth triangles carry a quantized Z. Inverting it to recover a
+// homogeneous 1 amplifies the error by the world offset. Supply that 1 in
+// the unused Z slot and invert X/Y/W only, recentering the model origin.
+// Keep the sky behind the terrain regardless of the dome's physical radius.
+inline bool FiniteSky(const camera::Matrix&lens,const float*combined,const camera::Matrix&eye,camera::Matrix&out){
+ if(!combined||lens[8]!=0||lens[9]!=0||lens[10]!=0)return false;
+ auto view=lens;
+ for(unsigned r=0;r<3;++r)
+  view[8+r]=-(lens[r]*combined[12]+lens[4+r]*combined[13]+lens[12+r]*combined[15]);
+ view[3]=view[7]=view[15]=0;view[11]=1;
+ out=camera::Multiply(eye,view);
+ for(unsigned c=0;c<4;++c)out[c*4+2]=out[c*4+3]*.9999f;
+ for(float v:out)if(!std::isfinite(v))return false;
+ return true;
+}
 // Recover camera-space directions while removing homogeneous translation.
 // Pin depth inside the far plane; preserve original source color/UV/alpha.
 inline bool RotationOnly(const camera::Matrix&inverseLens,const camera::Matrix&eye,camera::Matrix&out){

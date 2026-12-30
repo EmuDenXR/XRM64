@@ -5,6 +5,10 @@
 #include <chrono>         // std::chrono::seconds
 #include "Platform.h"
 #include "Textures.h"
+#include "RMGXRBanjoDraw.h"
+#include "RMGXRTileCache.h"
+#include <memory>
+#include <new>
 #include "GBI.h"
 #include "RSP.h"
 #include "RDP.h"
@@ -1846,6 +1850,15 @@ struct TextureParams
 	u32 flags;
 };
 
+static u64 tileCRC(u64 seed, const void* src, u32 bytes)
+{
+	using rmgxr::texture::TileCache;
+	if (!rmgxr::stereo_draw::state.active || !TileCache::Accepts(bytes))
+		return CRC_Calculate(seed, src, bytes);
+	static thread_local std::unique_ptr<TileCache> cache(new (std::nothrow) TileCache);
+	return cache ? cache->Read(seed, src, bytes, CRC_Calculate) : CRC_Calculate(seed, src, bytes);
+}
+
 static
 u64 _calculateCRC(u32 _t, const TextureParams & _params, u32 _bytes)
 {
@@ -1864,11 +1877,11 @@ u64 _calculateCRC(u32 _t, const TextureParams & _params, u32 _bytes)
 	if (!rgba32 && (tileTmemInBytes + _bytes > maxBytes))
 		_bytes = maxBytes - tileTmemInBytes;
 	u64 crc = UINT64_MAX;
-	crc = CRC_Calculate(crc, src, _bytes);
+	crc = tileCRC(crc, src, _bytes);
 
 	if (rgba32) {
 		src = (u64*)&TMEM[(gSP.textureTile[_t]->tmem + 256) & 0x1FF];
-		crc = CRC_Calculate(crc, src, _bytes);
+		crc = tileCRC(crc, src, _bytes);
 	}
 
 	if (gDP.otherMode.textureLUT != G_TT_NONE || gSP.textureTile[_t]->format == G_IM_FMT_CI) {

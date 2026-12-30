@@ -4,6 +4,8 @@
 #include "GLideN64.h"
 #include "N64.h"
 #include "RMGXRDK64PhotoDepth.h"
+#include "RMGXRTooieReadback.h"
+#include "RMGXRPerfTiming.h"
 #include "GBI.h"
 #include "RSP.h"
 #include "RDP.h"
@@ -1101,8 +1103,21 @@ void gDPFullSync()
 		!FBInfo::fbInfo.isSupported() &&
 		pCurrentBuffer != nullptr &&
 		!pCurrentBuffer->isAuxiliary()
-	)
-		FrameBuffer_CopyToRDRAM(gDP.colorImage.address, config.frameBufferEmulation.copyToRDRAM == Config::ctSync);
+	) {
+		// Only automatic end-of-task copies may overlap. Requests from
+		// FBInfo::Read and partial reads must observe current pixels.
+		namespace rb = rmgxr::tooie_readback;
+		const rb::AutomaticCopy scope;
+		const bool sync = config.frameBufferEmulation.copyToRDRAM == Config::ctSync;
+		if (sync && rb::Enabled() && !RSP.LLE && !config.video.threadedVideo &&
+		    rb::Title(HEADER) && gDP.colorImage.address == pCurrentBuffer->m_startAddress &&
+		    rb::Eligible(RDRAM, RDRAMSize, gDP.colorImage.address, pCurrentBuffer->m_width,
+		                 pCurrentBuffer->m_height, pCurrentBuffer->m_size))
+			rb::request = {gDP.colorImage.address, dwnd().getBuffersSwapCount()};
+		// Includes readback, any GPU wait and conversion to RDRAM format.
+		rmgxr::perf::Scope copy(rmgxr::perf::Bucket::ColorCopy);
+		FrameBuffer_CopyToRDRAM(gDP.colorImage.address, sync);
+	}
 
 	if (RSP.LLE) {
 		if ((config.frameBufferEmulation.copyDepthToRDRAM != Config::cdDisable ||

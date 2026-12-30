@@ -37,6 +37,7 @@
 #include <RMG-Core/m64p/api/m64p_custom.h>
 
 #include <RMG-Core/Settings.hpp>
+#include <RMG-Core/Library.hpp>
 
 #include "UserInterface//MainDialog.hpp"
 
@@ -48,6 +49,7 @@
 static void (*l_DebugCallback)(void *, int, const char *) = nullptr;
 static void *l_DebugCallContext = nullptr;
 static int l_PluginInit = 0;
+static int (CALL *l_TooieAudioAssist)(void) = nullptr;
 
 static struct sdl_backend* l_sdl_backend = nullptr;
 
@@ -119,6 +121,8 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle CoreLibHandle, void *Con
     /* load settings */
     load_volume_settings();
 
+    l_TooieAudioAssist = CoreLibHandle ? reinterpret_cast<decltype(l_TooieAudioAssist)>(
+        CoreGetLibrarySymbol(CoreLibHandle, "RMGXR_TooieAudioAssist")) : nullptr;
     l_PluginInit = 1;
     return M64ERR_SUCCESS;
 }
@@ -132,6 +136,7 @@ EXPORT m64p_error CALL PluginShutdown(void)
     l_DebugCallback = nullptr;
     l_DebugCallContext = nullptr;
 
+    l_TooieAudioAssist = nullptr;
     l_PluginInit = 0;
     return M64ERR_SUCCESS;
 }
@@ -220,7 +225,8 @@ EXPORT void CALL AiLenChanged(void)
     if (!l_PluginInit || l_sdl_backend == nullptr)
         return;
 
-    sdl_push_samples(l_sdl_backend, l_AudioInfo.RDRAM + (*l_AudioInfo.AI_DRAM_ADDR_REG & 0xffffff), *l_AudioInfo.AI_LEN_REG);
+    sdl_push_samples(l_sdl_backend, l_AudioInfo.RDRAM + (*l_AudioInfo.AI_DRAM_ADDR_REG & 0xffffff), *l_AudioInfo.AI_LEN_REG,
+                     l_TooieAudioAssist && l_TooieAudioAssist());
 }
 
 EXPORT int CALL InitiateAudio(AUDIO_INFO Audio_Info)

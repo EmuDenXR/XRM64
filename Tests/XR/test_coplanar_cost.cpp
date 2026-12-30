@@ -16,7 +16,11 @@ template<class P>static void Points(P*points,unsigned count,const std::array<flo
 }
 int main(){
  CheckCapturedCoplanarLayers();CheckCapturedCoplanarContinuity();
- fresh::History current;old::History baseline;unsigned checks=0,positives=0;
+ fresh::History current,indexed;old::History baseline;unsigned checks=0,positives=0;
+ // Points() repeats three source vertices. Exercise both ends of the valid
+ // mask and the out-of-range sentinel, then reuse those indices on new draws.
+ std::array<std::uint8_t,96> ids;
+ for(unsigned i=0;i<ids.size();++i)ids[i]=i%3==0?0:i%3==1?63:64;
  for(unsigned frame=1;frame<=40;++frame){
   for(unsigned draw=0;draw<1450;++draw){
    auto p=Lens(draw>=1200&&frame%2==0?-20.01f:-20.f);
@@ -25,10 +29,15 @@ int main(){
    fresh::Point a[96];old::Point b[96];Points(a,count,p,draw);Points(b,count,p,draw);
    if(draw%113==0)a[0].w=b[0].w=0;
    if(draw%137==0)a[1].x=b[1].x=NAN;
-   if(draw==700&&frame%5==0){current.Reset();baseline.Reset();}
+   if(draw==700&&frame%5==0){current.Reset();indexed.Reset();baseline.Reset();}
    const unsigned target=draw>=1400&&frame%4==0?2:1,material=draw%53;
    const bool next=current.Observe(frame,target,p.data(),material,a,count,77);
    const bool previous=baseline.Observe(frame,target,p.data(),material,b,count,77);
+   assert(indexed.Observe(frame,target,p.data(),material,a,count,77,false,ids.data())==next);
+   if(count==96){
+    const bool decal=current.Observe(frame,target,p.data(),material+100,a,count,77,true);
+    assert(indexed.Observe(frame,target,p.data(),material+100,a,count,77,true,ids.data())==decal);
+   }
    assert(next==previous);++checks;positives+=next;
   }
  }

@@ -1,8 +1,10 @@
 #include <fstream>
+#include "RMGXRShaderKeys.h"
 #include <assert.h>
 #include <cstdlib>
 #include <algorithm>
 #include <iomanip>
+#include <chrono>
 
 #include <Graphics/CombinerProgram.h>
 #include <Graphics/Context.h>
@@ -135,10 +137,56 @@ char * - GL version string
 uint32 - number of shaders
 shaders in binary form
 */
+static bool nativeStereoProbe()
+{
+	const char* probe = std::getenv("RMG_XR_NATIVE_SBS_PROBE");
+	return probe && probe[0] && probe[0] != '0';
+}
+
+static bool warmNativeShaders(const opengl::GLInfo& info, graphics::Combiners& combiners, u32 version)
+{
+	// Never import old program binaries into stereo rendering. Only reuse the
+	// game's list of combiner modes, rebuilt with today's eye/HUD shaders.
+	// The native SBS probe also runs without a direct-eye bridge. Its
+	// saved keys are safe to rebuild with the current vertex wrapper.
+	const char* warm = std::getenv("RMG_XR_NATIVE_SHADER_WARMUP");
+	if ((warm && warm[0] == '0') || !combiners.empty())
+		return false;
+
+	std::ifstream file(getStorageFileName(info, "keys"));
+	std::vector<u64> keys;
+	if (!file || !rmgxr::ReadStereoShaderKeys(file, version, keys))
+		return false;
+
+	struct RestoreLighting {
+		bool value = GBI.isHWLSupported();
+		~RestoreLighting() { GBI.setHWLSupported(value); }
+	} restore;
+	const auto start = std::chrono::steady_clock::now();
+	for (u64 mux : keys) {
+		const CombinerKey key(mux, false);
+		GBI.setHWLSupported(key.isHWLSupported());
+		auto* program = Combiner_Compile(key);
+		if (!program)
+			return false; // CombinerInfo::init clears any partial set.
+		combiners.emplace(key, program);
+		program->update(true);
+	}
+	if (opengl::Utils::isGLError())
+		return false;
+	const double ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+	LOG(LOG_MINIMAL, "XR warmed %u stereo shader keys from source in %.3f ms",
+		static_cast<unsigned>(keys.size()), ms);
+	return true;
+}
+
 bool ShaderStorage::saveShadersStorage(const graphics::Combiners & _combiners) const
 {
 	if (!_saveCombinerKeys(_combiners))
 		return false;
+
+	if (nativeStereoProbe())
+		return true; // Only the keys are used by this renderer.
 
 	if (gfxContext.isCombinerProgramBuilderObsolete())
 		// Created shaders are obsolete due to changes in config, but we saved combiners keys.
@@ -308,6 +356,9 @@ bool ShaderStorage::_loadFromCombinerKeys(graphics::Combiners & _combiners)
 
 bool ShaderStorage::loadShadersStorage(graphics::Combiners & _combiners)
 {
+	if (nativeStereoProbe())
+		return warmNativeShaders(m_glinfo, _combiners, m_keysFormatVersion);
+
 	if (!graphics::Context::ShaderProgramBinary)
 		// Shaders storage is not supported, load from combiners keys.
 		return _loadFromCombinerKeys(_combiners);

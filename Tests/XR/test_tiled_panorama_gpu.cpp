@@ -95,6 +95,7 @@ void ResetStereoPass(GLint p){rmgxr::uniform_locations::Local().SetInteger(unsig
 #include "RMGXRMixedReality.h"
 unsigned gMixedRealityMode=0;bool gMixedRealityHideBackdrop=true;
 std::uint32_t gMixedRealityKeyRgb=rmgxr::mixed_reality::DefaultKeyRgb;
+inline unsigned LayeredClearTarget(){return 0;}
 #include "NativeEyeClear.inl"
 #undef ptrColorMaski
 #undef IS_GL_FUNCTION_VALID

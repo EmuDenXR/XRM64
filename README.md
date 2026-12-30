@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/ee7cffdd-1030-4500-aebd-4667bdc5f89b
 - Move, rotate and resize the world, room-fixed HUD and backdrop together with Quest Touch. Open quick settings in the headset to adjust the camera and save layouts per game.
 - Use Shader Hunter to hide or adjust individual visual elements.
 
-Extract the Windows ZIP and open **XRM64.exe**. Starting with 0.1.1, the Windows app checks for updates at startup. You can manage automatic updates in **Settings → Interface**.
+Extract the Windows ZIP and open **XRM64.exe**. You can manage startup update checks in **Settings → Interface**. This build asks before downloading an update. The built-in 0.2.4 checker skips this package. Use the [one-time 0.2.4 upgrade tool](https://github.com/EmuDenXR/XRM64/releases/tag/v0.2.5) to review the download first.
 
 Headset modes use a PC OpenXR runtime. Mixed reality uses Virtual Desktop passthrough. Tabletop mode is experimental. Compatibility varies by game and scene.
 

@@ -56,6 +56,64 @@ int main(int argc,char**argv){
   assert(uploads==before+1);
  }
  const auto sourceAfter=draw(0,identity.data());assert(sourceBefore.c==sourceAfter.c&&sourceBefore.z==sourceAfter.z);
+ // Compare actual layered colour and depth against two ordinary passes,
+ // with deliberately different projections to expose a swapped/held eye.
+ if(ctx.hasExtension("GL_ARB_shader_viewport_layer_array")){
+  std::array<std::array<float,16>,2> matrices{identity,identity};
+  matrices[0][12]=-.18f;matrices[1][12]=.19f;matrices[1][14]=.05f;
+  const Pixels reference[]={draw(1,matrices[0].data()),draw(1,matrices[1].data())};
+  assert(reference[0].c!=reference[1].c);
+  QOpenGLShaderProgram pair;
+  const auto layered=rmgxr::DirectProjectionVertex("#version 330 core\nlayout(location=0)in vec4 aPosition;void main(){gl_Position=aPosition;}",true);
+  assert(pair.addShaderFromSourceCode(QOpenGLShader::Vertex,layered.c_str()));
+  assert(pair.addShaderFromSourceCode(QOpenGLShader::Fragment,fs.c_str()));
+  assert(pair.link()&&pair.bind());
+  assert(pair.uniformLocation("uRMGXRLayerBase")>=0);
+  pair.setUniformValue("uRMGXRNativeCameraEnabled",6);
+  g->glUniform4fv(pair.uniformLocation("uRMGXRNativeClipPair[0]"),8,matrices[0].data());
+  using Attach=void (APIENTRY *)(GLenum,GLenum,GLuint,GLint);
+  const auto attach=reinterpret_cast<Attach>(ctx.getProcAddress("glFramebufferTexture"));
+  assert(attach);
+  GLuint layeredFbo, images[2];
+  g->glGenFramebuffers(1,&layeredFbo);
+  g->glBindFramebuffer(GL_FRAMEBUFFER,layeredFbo);
+  g->glGenTextures(2,images);
+  for(int i=0;i<2;i++){
+   g->glBindTexture(GL_TEXTURE_2D_ARRAY,images[i]);
+   g->glTexImage3D(GL_TEXTURE_2D_ARRAY,0,i?GL_DEPTH24_STENCIL8:GL_RGBA8,64,64,2,0,
+                   i?GL_DEPTH_STENCIL:GL_RGBA,i?GL_UNSIGNED_INT_24_8:GL_UNSIGNED_BYTE,nullptr);
+   attach(GL_FRAMEBUFFER,i?GL_DEPTH_STENCIL_ATTACHMENT:GL_COLOR_ATTACHMENT0,images[i],0);
+  }
+  assert(g->glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
+  // Exercise the production indexed path as well as the simple array
+  // case. Use an offset inside the element buffer and a nonzero base.
+  using Indexed=void (APIENTRY *)(GLenum,GLsizei,GLenum,const void*,GLsizei,GLint);
+  const auto drawIndexed=reinterpret_cast<Indexed>(ctx.getProcAddress("glDrawElementsInstancedBaseVertex"));
+  assert(drawIndexed);
+  GLuint indices=0;g->glGenBuffers(1,&indices);g->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,indices);
+  const GLushort corners[]={0,1,2,3};
+  g->glBufferData(GL_ELEMENT_ARRAY_BUFFER,sizeof(corners),corners,GL_STATIC_DRAW);
+  for(bool indexed : {false,true}){
+   attach(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,images[0],0);
+   attach(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,images[1],0);
+   g->glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+   if(indexed)drawIndexed(GL_TRIANGLES,3,GL_UNSIGNED_SHORT,reinterpret_cast<void*>(sizeof(GLushort)),2,-1);
+   else g->glDrawArraysInstanced(GL_TRIANGLES,0,3,2);
+   for(int i=0;i<2;i++){
+    g->glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,images[0],0,i);
+    g->glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,images[1],0,i);
+    Pixels actual;
+    g->glReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,actual.c.data());
+    g->glReadPixels(0,0,64,64,GL_DEPTH_COMPONENT,GL_FLOAT,actual.z.data());
+    assert(reference[i].c==actual.c&&reference[i].z==actual.z);
+   }
+  }
+  g->glDeleteBuffers(1,&indices);
+  g->glBindFramebuffer(GL_FRAMEBUFFER,fb);
+  g->glDeleteFramebuffers(1,&layeredFbo);g->glDeleteTextures(2,images);
+  assert(p.bind());
+  std::cout<<"Two layered eyes match colour and depth from ordinary passes\n";
+ }
  // Relink/recreate lifetime must force both matrices back into the GPU.
  cache.Register(p.programId());assert(cache.TryNativePair(p.programId(),identity.data(),identity.data(),query,upload));assert(uploads==25);
  QOpenGLShaderProgram rect;

@@ -363,12 +363,19 @@ void BufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParamete
     rmgxr::native_stereo_probe::ObserveCpuCanvasTriangle(_params,cpuRasterWriter,canvasFlags);
 
 
-	_updateTrianglesBuffers(_params);
+	// Only an eye-only indexed pass may need no draw at all. Defer the
+	// mapped copies until the first callback, keeping the usual VAO binding,
+	// attribute setup, mutable fallback and per-polygon path intact.
+	const bool compatible = config.effectiveN64DepthCompare() == Config::dcCompatible;
+	bool pending = !compatible && _params.rmgxrRoute == 1 && _params.elements &&
+		m_type == BuffersType::triangles && m_trisBuffers.vbo.data && m_trisBuffers.ebo.data;
+	if (!pending)
+		_updateTrianglesBuffers(_params);
 
 	if (isHWLightingAllowed())
 		glVertexAttrib1f(triangleAttrib::numlights, GLfloat(_params.vertices[0].HWLight));
 
-	if (config.effectiveN64DepthCompare() != Config::dcCompatible) {
+	if (!compatible) {
 		if (_params.elements == nullptr) {
 			rmgxr::native_stereo_probe::DrawPair(((RmgXrNativeTriangle(_params)||screenDepth)&&!sharedBackdrop), false, [&]() {
 				glDrawArrays(GLenum(_params.mode), m_trisBuffers.vbo.pos - _params.verticesCount, _params.verticesCount);
@@ -376,10 +383,34 @@ void BufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParamete
 			return;
 		}
 
+#ifdef OS_WINDOWS
+        namespace eyes = rmgxr::native_stereo_probe::instanced;
+        eyes::indexed=true;
+#endif
 		rmgxr::native_stereo_probe::DrawPair(((RmgXrNativeTriangle(_params)||screenDepth)&&!sharedBackdrop), false, [&]() {
+			if (pending) {
+				_updateTrianglesBuffers(_params);
+				pending = false;
+			}
+#ifdef OS_WINDOWS
+            if (eyes::issuing) {
+                eyes::targets.draw(GLenum(_params.mode), _params.elementsCount, GL_UNSIGNED_SHORT,
+                    (u16*)nullptr + m_trisBuffers.ebo.pos - _params.elementsCount, 2,
+                    m_trisBuffers.vbo.pos - _params.verticesCount);
+                static thread_local bool logged=false;
+                if (!logged) {
+                    LOG(LOG_MINIMAL,"Native stereo instanced eye drawing active");
+                    logged=true;
+                }
+                return;
+            }
+#endif
 			glDrawRangeElementsBaseVertex(GLenum(_params.mode), 0, _params.verticesCount - 1, _params.elementsCount, GL_UNSIGNED_SHORT,
 				(u16*)nullptr + m_trisBuffers.ebo.pos - _params.elementsCount, m_trisBuffers.vbo.pos - _params.verticesCount);
 		}, false, false, _params.rmgxrRoute, hudDraw, billboard.active?&billboard.transform:nullptr, rasterBackground, rasterWorld, cameraShadeMask, &gradientBand, sourceImageBackground, sourceImageBackground&&(presentedBitmap||rmgxr::overlay::FullImageBackground(_params)), modifiedBackdrop||pixelSceneLayer, presentedBitmap, rasterWorld);
+#ifdef OS_WINDOWS
+        eyes::indexed=false;
+#endif
 		return;
 	}
 

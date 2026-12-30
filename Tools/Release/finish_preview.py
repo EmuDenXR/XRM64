@@ -45,7 +45,7 @@ def run_release_tests():
 
 def package_archives():
     xr = run_release_tests()
-    binary_zip = RELEASE / f'XRM64-{VERSION}-Windows-x64.zip'
+    binary_zip = RELEASE / f'XRM64-{VERSION}-Windows-x64-Portable.zip'
     deps_zip = RELEASE / f'XRM64-{VERSION}-Dependency-Sources.zip'
     archive_tree(PACKAGE, binary_zip)
     archive_tree(SOURCES, deps_zip, stored=True)

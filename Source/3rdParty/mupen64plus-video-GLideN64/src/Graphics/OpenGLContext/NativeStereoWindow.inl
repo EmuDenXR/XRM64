@@ -32,7 +32,11 @@ template<class DrawFn>inline void DrawStereoWindow(GLint program,DrawFn&&draw,bo
 template<class DrawFn>inline bool DispatchStereoWindow(GLint program,DrawFn&&draw,bool ndc,unsigned route,bool mainTarget,bool copyPass,bool world){
  if(!::rmgxr::stereo_window::Enabled()||!Enabled()||!DirectEnabled())return false;
  if(route==1)return true;
- if(mainTarget&&!copyPass)DrawStereoWindow(program,draw,ndc,0,world);
+ // Only 16/32-bit colour images can be displayed by the VI. Tooie
+ // renders a VI-width 8-bit mask, including a white clear, then samples
+ // it back on the main image. Keep its producer on the source FBO.
+ const bool displayable=gDP.colorImage.size==G_IM_SIZ_16b||gDP.colorImage.size==G_IM_SIZ_32b;
+ if(mainTarget&&displayable&&!copyPass)DrawStereoWindow(program,draw,ndc,0,world);
  else draw();
  return true;
 }

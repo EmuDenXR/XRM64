@@ -437,6 +437,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
     dev->dp.dps_regs[DPS_BUFTEST_DATA_REG] = GETDATA(curr, uint32_t);
 
     COPYARRAY(dev->rdram.dram, curr, uint32_t, RDRAM_MAX_SIZE/4);
+    rmgxr_banjo_state_loaded();
     COPYARRAY(dev->sp.mem, curr, uint32_t, SP_MEM_SIZE/4);
     COPYARRAY(dev->pif.ram, curr, uint8_t, PIF_RAM_SIZE);
 
@@ -1264,6 +1265,7 @@ static int savestates_load_pj64(struct device* dev,
     // RDRAM
     memset(dev->rdram.dram, 0, RDRAM_MAX_SIZE);
     COPYARRAY(dev->rdram.dram, curr, uint32_t, SaveRDRAMSize/4);
+    rmgxr_banjo_state_loaded();
 
     // DMEM + IMEM
     COPYARRAY(dev->sp.mem, curr, uint32_t, SP_MEM_SIZE/4);
@@ -1743,6 +1745,7 @@ static int savestates_save_m64p(const struct device* dev, char *filepath)
 
     char* paper_ram_copy=curr;
     PUTARRAY(dev->rdram.dram, curr, uint32_t, RDRAM_MAX_SIZE/4);
+    rmgxr_banjo_state_copy(paper_ram_copy,RDRAM_MAX_SIZE);
     PUTARRAY(dev->sp.mem, curr, uint32_t, SP_MEM_SIZE/4);
     PUTARRAY(dev->pif.ram, curr, uint8_t, PIF_RAM_SIZE);
 
@@ -2122,6 +2125,7 @@ static int savestates_save_pj64(const struct device* dev,
     PUTARRAY(dev->pif.ram, curr, uint8_t, PIF_RAM_SIZE);
 
     PUTARRAY(dev->rdram.dram, curr, uint32_t, SaveRDRAMSize/4);
+    rmgxr_banjo_state_copy((char*)curr-SaveRDRAMSize,SaveRDRAMSize);
     PUTARRAY(dev->sp.mem, curr, uint32_t, SP_MEM_SIZE/4);
 
     // Write the save state data to the output

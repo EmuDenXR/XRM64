@@ -26,6 +26,8 @@ struct QuestSizing {
  bool backgroundEnabled=false;
 };
 bool GetQuestSizing(QuestSizing& out);
+int GetLivePerformanceOverlay();
+int SetLivePerformanceOverlay(int level,int undoToken=0);
 bool GetLiveHudRotation(std::array<float,3>& out);
 std::array<float, 3> GetLiveBackgroundRotation();
 void SetLiveLayerRotations(const std::array<float, 3>& hud, const std::array<float, 3>& background);

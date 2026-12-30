@@ -1,7 +1,9 @@
 #include "RMGXRScreenDepthGeometry.h"
+#include "RMGXRTooiePuzzle.h"
 #include "RMGXRSplitRasterBaseGpu.h"
 #include "RMGXRStereoWindow.h"
 #include "RMGXRFramebufferRestore.h"
+#include "RMGXRBanjoDraw.h"
 #include "RMGXRHudSourceOwner.h"
 #include "RMGXRViewportDepth.h"
 #include "RMGXRCameraOriginImage.h"
@@ -373,8 +375,15 @@ inline void DestroyCachedColorDepth();
 
 #include "NativeEnvironmentMesh.inl"
 
+#include "RMGXRInstancedEyes.inl"
 inline void DestroyTargets()
 {
+    stereo_draw::state.resolve=nullptr;
+    stereo_draw::state.Boundary();
+#ifdef OS_WINDOWS
+    instanced::targets.release();
+    instanced::demand={};
+#endif
     gSourceCompletion.Reset();gDeferSourcePresent=false;
     gPreparationClear.Reset();
     gSourceBand={};gSourceBandPainted=gAutoMenuSerial=0;gAutoMenuColor=0;
@@ -434,6 +443,18 @@ inline bool EnsureTargets(bool hud=false)
         return false;
     if (DirectEnabled()) {
         if(gPaperSky.measureEntrance)return false;
+        // Consecutive requests of the same kind may borrow a successful
+        // acquisition within this task. Recheck the HUD source epoch even
+        // then: a new source can replace the UI within the same host frame.
+        if (stereo_draw::state.targets && !hud) return true;
+        if (hud && stereo_draw::state.hudTarget && !inspector::CurrentRoute()) {
+            ResetSourceEpochHud();
+            return true;
+        }
+        stereo_draw::state.targets = false;
+        stereo_draw::state.hudTarget = false;
+        // A host callback may change bindings without going through our wrappers.
+        stereo_draw::state.gl.End();
         RMGXRDirectEyeFrame frame; frame.requestHud=hud?1:0;
         // No sidecar allocation or draw when runtime ownership is unavailable.
         if (!gBeginDirectEye || !gBeginDirectEye(gDirectUser, &frame) ||
@@ -443,6 +464,9 @@ inline bool EnsureTargets(bool hud=false)
         if (frame.serial != gDirectSerial) {
             gDirectSerial = frame.serial;
             ::rmgxr::source_epoch::current.Runtime(frame.serial);
+#ifdef OS_WINDOWS
+            instanced::demand.mixedScene=gDirectPairs>=64;
+#endif
             gDirectPairs = 0; gDirectHudDraws=0;
             gClearPending = true;
             gSeenStereoGeometryThisFrame = false;
@@ -454,7 +478,16 @@ inline bool EnsureTargets(bool hud=false)
         gManualPlaneDistance=frame.manualPlaneDistance;gManualPlaneWidth=frame.manualPlaneWidth;gManualGameUnits=frame.manualGameUnitsPerMetre;
         ::rmgxr::backdrop_screen::Set(frame.backgroundScreen!=0,frame.clipFromBackground,frame.backgroundCopies,frame.backgroundParallax,frame.backgroundAngularScaleX,frame.backgroundAngularScaleY);
         std::copy(frame.headPositionGame,frame.headPositionGame+3,gHeadPositionGame.begin());
-        if(hud){gHudFramebuffer=frame.hudFramebuffer;gHudWidth=frame.hudWidth;gHudHeight=frame.hudHeight;ResetSourceEpochHud();return true;}
+        if(hud){
+            gHudFramebuffer=frame.hudFramebuffer;
+            gHudWidth=frame.hudWidth;
+            gHudHeight=frame.hudHeight;
+            stereo_draw::state.hudTarget=stereo_draw::state.cacheBindings && frame.nativeCamera &&
+                !frame.mixedRealityMode && frame.serial && !stereo_window::Enabled() &&
+                !inspector::CurrentRoute();
+            ResetSourceEpochHud();
+            return true;
+        }
         gNativeCamera = frame.nativeCamera != 0;
         if (gNativeCamera) for(unsigned eye=0;eye<2;++eye)
             std::copy(frame.clipFromGameView[eye],frame.clipFromGameView[eye]+16,gNativeClipFromGameView[eye].begin());
@@ -463,6 +496,19 @@ inline bool EnsureTargets(bool hud=false)
         kEyeWidth = frame.width; kEyeHeight = frame.height;
         gRenderBank = 0;
         gEyeFramebuffers[0] = {frame.framebuffer[0], frame.framebuffer[1]};
+#ifdef OS_WINDOWS
+        // Record even a host-only first acquisition. A later graphics
+        // task must not switch to uninitialised layers mid-frame.
+        instanced::Acquire(stereo_draw::state.checkEyesFirst && gNativeCamera &&
+            gMixedRealityMode==0 && !stereo_window::Enabled() && !inspector::CurrentRoute(),
+            gEyeFramebuffers[0]);
+        // A two-pass chain uses the same physical draw/read binding checks.
+        // Track it from acquisition, including frames before layer promotion.
+        if (stereo_draw::state.cacheBindings && gNativeCamera && gMixedRealityMode==0 &&
+            !stereo_window::Enabled() && !inspector::CurrentRoute())
+            stereo_draw::state.gl.Begin();
+#endif
+        stereo_draw::state.targets = stereo_draw::state.active && gNativeCamera && !inspector::CurrentRoute();
         return true;
     }
     if (gTargetsReady)
@@ -572,6 +618,15 @@ inline bool AcquireWritableRenderBank()
     return false;
 }
 
+inline unsigned LayeredClearTarget() {
+#ifdef OS_WINDOWS
+    const auto& layered=instanced::targets;
+    if (layered.active && layered.serial==gDirectSerial &&
+        gEyeFramebuffers[gRenderBank][0]==layered.fb[0] &&
+        gEyeFramebuffers[gRenderBank][1]==layered.fb[1]) return layered.fb[2];
+#endif
+    return 0;
+}
 #include "NativeEyeClear.inl"
 #include "NativeSkyState.inl"
 #include "NativeModelBackdrop.inl"
@@ -625,7 +680,7 @@ inline bool DirectProjectionReady(GLint program) {
 
 inline bool SetDirectProjectionPass(GLint program, unsigned eye, const raster_mapping::Transform& source, bool nativeCamera=false,bool combinedNative=false) {
     if(!gExternalTargets)return true;
-    if(!DirectProjectionReady(program))return false;
+    // DrawPair has already checked this program before accepting the pair.
     // Native shader output overwrites the plane position using raw attributes.
     // Keep the direct gate enabled, without uploading the unused plane values.
     if(!nativeCamera){
@@ -731,6 +786,17 @@ inline bool PrepareNativeCamera(GLint program,bool geometry,std::array<camera::M
         if(!recovered){CompatibilityRejected("projection-unresolved");return false;}
         recoveredForcedMatrix=gSP.matrix.rmgxrForcedCombined&&!gSP.matrix.rmgxrDmaMatrix[gSP.matrix.modelViewi];
     }
+    if(gDP.otherMode._u64==tooie_puzzle::HandMode && !gEnvironmentDraw && !rasterGeometry &&
+       !billboard && !RSP.LLE && !manual_draw::current.active && gDP.colorImage.width==VI.width &&
+       gDP.colorImage.address!=gDP.depthImageAddress &&
+       tooie_puzzle::NormalizeHand(SharedRomKey(),RDRAM,RDRAMSize,inverse)){
+        for(unsigned eye=0;eye<2;++eye){
+            const auto view=camera::Multiply(gNativeClipFromGameView[eye],gSceneCameraLock.Correction());
+            transforms[eye]=camera::Multiply(view,inverse);
+            tooie_puzzle::Foreground(transforms[eye]);
+        }
+        return true;
+    }
     if(overlay::SharedCandidate()&&!gEnvironmentDraw&&!rasterGeometry&&!billboard&&
        gDP.colorImage.address!=gDP.depthImageAddress&&gDP.colorImage.width==VI.width){
         camera::Matrix corrected;
@@ -832,7 +898,19 @@ inline bool PrepareNativeCamera(GLint program,bool geometry,std::array<camera::M
         if(before!=gDK64Loop.Locked())LOG(LOG_MINIMAL,"DK64 exact recurring camera: %s",gDK64Loop.Locked()?"stabilized":"released");
     }
     const auto dkCorrection=gDK64Loop.CorrectionFor(dkProjection,gSceneCameraLock.Correction());
-    for(unsigned eye=0;eye<2;++eye){
+    if(gEnvironmentDraw&&gFiniteSkyDraw&&!rasterGeometry&&!billboard&&!manual_draw::current.active&&
+       requireShaderUniforms&&UniformLocation(program,uniform_locations::Slot::PrimitiveClipDepth)>=0){
+        for(unsigned eye=0;eye<2;++eye){
+            const auto view=camera_zoom::View(camera::Multiply(gNativeClipFromGameView[eye],dkCorrection),cameraZoom);
+            if(!environment_mesh::FiniteSky(inverse,&gSP.matrix.combined[0][0],view,transforms[eye]))return false;
+        }
+        return true;
+    }
+    if(stereo_draw::state.matrices && !gEnvironmentDraw && !rasterGeometry && !billboard &&
+       !manual_draw::current.active && !fitCamera && cameraZoom==1.f){
+        static thread_local camera_policy::WorldPairCache worldPair;
+        worldPair.Apply(gNativeClipFromGameView,dkCorrection,inverse,transforms);
+    }else for(unsigned eye=0;eye<2;++eye){
         if(gEnvironmentDraw&&!rasterGeometry&&!billboard&&!(gManualGameUnits>0&&manual_draw::current.active&&manual_draw::current.rule.mode==RMGXR_HUNTER_RENDER_MANUAL_WORLD)){if(!::rmgxr::environment_mesh::RotationOnly(inverse,camera_zoom::View(gNativeClipFromGameView[eye],cameraZoom),transforms[eye]))return false;}
         else {
             camera::Matrix view=camera_zoom::View(camera::Multiply(gNativeClipFromGameView[eye],dkCorrection),cameraZoom);
@@ -855,7 +933,7 @@ inline bool PrepareNativeCamera(GLint program,bool geometry,std::array<camera::M
     if(gEnvironmentDraw){static unsigned logs=0;if(logs++<6)LOG(LOG_MINIMAL,"0.78D CAMERA-CENTERED-ENVIRONMENT rotation only; no head/IPD translation; source unchanged");}
     return true;
 }
-inline bool SetNativeCameraPass(GLint program,unsigned eye,bool active,const std::array<camera::Matrix,2>& transforms,bool physicalGeometry=false){
+inline bool SetNativeCameraPass(GLint program,unsigned eye,bool active,const std::array<camera::Matrix,2>& transforms,bool physicalGeometry,bool layered){
     const GLint location=UniformLocation(program,uniform_locations::Slot::NativeCameraEnabled);
     if(location<0)return false;
     static const bool pairRequested=[](){const char*p=std::getenv("RMG_XR_NATIVE_PAIR_MATRICES");return !p||p[0]!='0';}();
@@ -871,12 +949,19 @@ inline bool SetNativeCameraPass(GLint program,unsigned eye,bool active,const std
         active&&physicalGeometry&&!RSP.LLE&&!gSP.matrix.rmgxrForcedCombined&&!gEnvironmentDraw&&gDP.otherMode.depthSource==G_ZS_PRIM):std::array<float,3>{};
     if(depth[2]&&gScreenDepthDraw&&gScreenDepthOriginalW)depth[2]=2; // Screen-edited XY, original geometric clip W.
     const GLint primitiveDepth=UniformLocation(program,uniform_locations::Slot::PrimitiveClipDepth);
-    if(primitiveDepth>=0)SetFloat3Uniform(program,uniform_locations::Slot::PrimitiveClipDepth,depth.data());
+    if(primitiveDepth>=0){
+        // FiniteSky consumes (clip X, clip Y, 1, clip W). Only the native
+        // triangle pass replaces Z. The desktop keeps the game's vertices.
+        constexpr GLfloat unitZ[]{0,1,1};
+        const bool finite=active&&physicalGeometry&&gEnvironmentDraw&&gFiniteSkyDraw&&!manual_draw::current.active;
+        SetFloat3Uniform(program,uniform_locations::Slot::PrimitiveClipDepth,finite?unitZ:depth.data());
+    }
     if(depth[2]==2){static unsigned screenNotes=0;if(screenNotes++<4)LOG(LOG_MINIMAL,"1.13K SCREEN-GEOMETRIC-W: screen XY retained; original W reconstructs geometric Z; primitive raster depth excluded.");}
     if(depth[2]){static unsigned reports=0;if(reports++<3)LOG(LOG_MINIMAL,"1.13I PRIMITIVE-CLIP-DEPTH: geometric Z restored including tested/writing native primitives; source raster Z unchanged");}
     const GLint screen=active&&gScreenDepthDraw?UniformLocation(program,uniform_locations::Slot::ScreenXYClip):-1;
     if(active&&gScreenDepthDraw&&screen>=0){std::array<float,4>viewport{};::rmgxr::screen_depth::Viewport(gSP.viewport.vscale,gSP.viewport.vtrans,viewport);glUniform4fv(screen,1,viewport.data());}
-    SetIntegerUniform(program,uniform_locations::Slot::NativeCameraEnabled,active?(paired?4+int(eye):1):0);
+    SetIntegerUniform(program,uniform_locations::Slot::NativeCameraEnabled,
+        uniform_locations::NativeCameraSelector(active,paired,eye,layered));
     return paired;
 }
 
@@ -1038,6 +1123,8 @@ inline void ProbeScreenDepth(GLint program,unsigned eye,const camera::Matrix&exp
 #include "NativeSilhouetteDepth.inl"
 inline void RefreshBackdropState(){
     if(!gMrMetadataPending||!gBeginDirectEye)return;
+    stereo_draw::state.hudTarget=false;
+    stereo_draw::state.gl.End();
     RMGXRDirectEyeFrame metadata;metadata.requestStateOnly=1;
     if(!gBeginDirectEye(gDirectUser,&metadata)||metadata.version!=RMGXR_DIRECT_EYE_ABI)return;
     ApplySceneCameraPolicy(metadata.gameCameraLock);
@@ -1102,6 +1189,10 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
 {
     frame_environment::Local().Activate();
 
+    auto& batch = stereo_draw::state;
+    if (batch.pending && (route!=1 || !stereoGeometry || copyPass || hudDraw || rasterGeometry ||
+        billboard || gEnvironmentDraw || primitiveRect || manual_draw::current.active || inspector::CurrentRoute()))
+        batch.Flush();
     perf::Scope dispatchTiming(perf::Bucket::Dispatch);
     GLint observedSource=0;
     if(inspector::CurrentRoute())glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&observedSource);
@@ -1394,18 +1485,34 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
         return;
     }
 
+    // While the headset is asleep there is no eye state to save. Asking
+    // the driver about each invisible mesh can serialize the GL queue for
+    // thousands of queries per frame. Never remember a failed acquisition.
+    const bool checkEyesFirst = batch.checkEyesFirst && DirectEnabled() &&
+        !config.video.threadedVideo && !stereo_window::Enabled() && !inspector::CurrentRoute();
+    if (checkEyesFirst && !EnsureTargets()) {
+        inspector::RouteReason(inspector::Reason::TargetsUnavailable);
+        drawOriginal();
+        return;
+    }
+
     GLint viewport[4] = {0, 0, 0, 0};
     GLint program = 0;
     GLint originalReadFramebuffer = 0;
     GLint originalDrawFramebuffer = 0;
     perf::Scope stateTiming(perf::Bucket::StateSnapshot);
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &originalReadFramebuffer);
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &originalDrawFramebuffer);
+    auto& bindings = batch.gl;
+    const auto readBinding = [&](int& field, GLenum key) {
+        return bindings.Read(field,[&] { GLint value=0; glGetIntegerv(key,&value); return value; });
+    };
+    bindings.View(viewport,[](int* v){glGetIntegerv(GL_VIEWPORT,v);});
+    program = readBinding(bindings.program, GL_CURRENT_PROGRAM);
+    originalReadFramebuffer = readBinding(bindings.read, GL_READ_FRAMEBUFFER_BINDING);
+    originalDrawFramebuffer = batch.pending ? GLint(batch.source) :
+        readBinding(bindings.draw, GL_DRAW_FRAMEBUFFER_BINDING);
     stateTiming.Stop();
 
-    if (viewport[2] < 1 || viewport[3] < 1 || program <= 0 || !EnsureTargets()) {
+    if (viewport[2] < 1 || viewport[3] < 1 || program <= 0 || (!checkEyesFirst && !EnsureTargets())) {
         inspector::RouteReason(inspector::Reason::TargetsUnavailable);drawOriginal();
         return;
     }
@@ -1416,7 +1523,7 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     }
 
     perf::Scope projectionTiming(perf::Bucket::ProjectionSetup);
-    const GLboolean scissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
+    const GLboolean scissorEnabled = bindings.Read(bindings.scissor,[] { return int(glIsEnabled(GL_SCISSOR_TEST)); });
     const auto source = raster_mapping::SourceToNdc(VI.width,VI.height,ndcGeometry);
     const bool sourceValid = ndcGeometry || (VI.width > 0 && VI.height > 0);
     const bool projectionReady = !gExternalTargets ||
@@ -1475,6 +1582,10 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     if (projectEyeScissor) glGetIntegerv(GL_SCISSOR_BOX, scissor);
     const bool cullEligible=nativeRasterPair&&stereoGeometry&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&!gScreenDepthDraw&&!gScreenAttachmentDraw&&!gCameraBackdropDraw&&!gPrimitiveRasterDraw&&!gPrimitiveSurfaceDraw&&!gCoplanarLayerDraw&&!manual_draw::current.active&&!RSP.LLE&&!gSP.matrix.rmgxrForcedCombined&&gDP.otherMode.depthSource==G_ZS_PIXEL;
     const auto eyeVisible=cullEligible&&::rmgxr::eye_cull::Enabled()?::rmgxr::eye_cull::Visible(nativeTransforms):std::array<bool,2>{true,true};
+    const bool chain = batch.active && route==1 && cullEligible && gExternalTargets &&
+        eyeVisible[0] && eyeVisible[1] && !inspector::CurrentRoute() && !gRoomLightQuad &&
+        !gPrimitiveRasterDraw && !gPrimitiveSurfaceDraw && !gCoplanarLayerDraw;
+    unsigned lastTarget = 0;
     const bool offstageActor = nativeRasterPair && route==1 && stereoGeometry && !rasterGeometry &&
                                !RSP.LLE && PaperOffstageActor();
     if (offstageActor) {
@@ -1482,83 +1593,136 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     } else if (mirrorToEyes&&!canvasRendered) {
         inspector::RouteReason(inspector::Reason::StereoCallbacks);
         if(nativeCamera){CompatibilityNative();}
-        if (flipWinding) {
-            glGetIntegerv(GL_FRONT_FACE,&previousFrontFace);
-            glFrontFace(previousFrontFace == GL_CW ? GL_CCW : GL_CW);
-        }
-        {
-        struct SurfaceApi {
-            void GetIntegerv(GLenum p,GLint*v){glGetIntegerv(p,v);}
-            void DepthFunc(GLenum v){glDepthFunc(v);}
-            void DepthMask(GLboolean v){glDepthMask(v);}
-            void GetFloatv(GLenum p,GLfloat*v){glGetFloatv(p,v);}
-            GLboolean IsEnabled(GLenum p){return glIsEnabled(p);}
-            void Enable(GLenum p){glEnable(p);}
-            void Disable(GLenum p){glDisable(p);}
-            void PolygonOffset(float f,float u){glPolygonOffset(f,u);}
-            void DepthRange(float n,float f){glDepthRangef(n,f);}
-        } surfaceApi;
-        const bool orthoFaces=nativeCamera&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&!gScreenDepthDraw&&!gPrimitiveSurfaceDraw&&!gPrimitiveRasterDraw&&!manual_draw::current.active&&gSP.texture.on&&gDP.otherMode.depthCompare&&gDP.otherMode.depthUpdate&&gDP.otherMode.depthSource==G_ZS_PIXEL&&overlay::gSharedPhase.orthographicWorld.Matches(&gSP.matrix.projection[0][0],gDP.colorImage.address);
-        const ::rmgxr::orthographic_scene::FaceScope<SurfaceApi> faceScope(&surfaceApi,orthoFaces);
-        const ScreenAttachmentDepth attachmentDepth(nativeCamera&&gScreenAttachmentDraw,gRoomLightQuad!=nullptr||gTriangleTargetDraw);
-        const ScreenCursorBlend cursorBlend(program,nativeCamera&&gScreenAttachmentCursor);
-        SourceDepthMaskApi sourceMaskApi;float sourceScaleX=0,sourceScaleY=0;GLint sourceFunction=0;
-        GLuint sourceDepth=0;
-        if(nativeCamera&&gPrimitiveRasterDraw&&primitiveRect&&glIsEnabled(GL_DEPTH_TEST)){sourceDepth=RasterSourceDepth(sourceScaleX,sourceScaleY);glGetIntegerv(GL_DEPTH_FUNC,&sourceFunction);}
-        std::array<GLint,4> sourceLocations{-1,-1,-1,-1};
-        if(sourceDepth)sourceLocations={UniformLocation(program,uniform_locations::Slot::SourceDepthMask),UniformLocation(program,uniform_locations::Slot::SourceDepthImage),UniformLocation(program,uniform_locations::Slot::SourceDepthScale),UniformLocation(program,uniform_locations::Slot::SourceDepthCompare)};
-        const ::rmgxr::source_depth_mask::Scope<SourceDepthMaskApi> sourceMask(&sourceMaskApi,sourceLocations,sourceDepth,sourceScaleX,sourceScaleY,gDP.primDepth.z,GLenum(sourceFunction),gD24Sampling);
-        if(nativeCamera&&gPrimitiveRasterDraw&&primitiveRect){static unsigned reports=0;if(reports++<6)LOG(LOG_MINIMAL,"1.13L SOURCE-SPRITE-OCCLUSION active=%u texture=%u function=%u scale=[%.6g %.6g] primitive=%.9g; original target depth sampled only into eyes",unsigned(sourceMask.Active()),sourceDepth,unsigned(sourceFunction),sourceScaleX,sourceScaleY,gDP.primDepth.z);}
-        const screen_depth::SurfaceOverlay<SurfaceApi> surfaceOverlay(&surfaceApi,
-            nativeCamera,gScreenDepthDraw,gDP.otherMode.depthSource==G_ZS_PRIM);
-        const bool surfaceBias=nativeCamera&&(gPrimitiveSurfaceDraw||gCoplanarLayerDraw||overlay::gSharedPhase.orthographicWorld.shadow||overlay::gSharedPhase.orthographicWorld.decal)&&!gEnvironmentDraw&&!rasterGeometry&&!billboard;
-        const ::rmgxr::primitive_surface::DepthBias<SurfaceApi> primitiveBias(&surfaceApi,surfaceBias);
-        if(surfaceBias&&gPrimitiveSurfaceDraw){static unsigned reports=0;if(reports++<4)LOG(LOG_MINIMAL,"1.13J PRIMITIVE-SURFACE: reconstructed planar ground quad; bounded polygon offset, no depth writes; source state restored.");}
-        if(surfaceBias&&gCoplanarLayerDraw){static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"1.14E SOURCE-DEPTH-LAYER: same-camera overlapping world faces with authored closer Z mapping; bounded eye-only bias; source unchanged");}
-        if(nativeCamera&&gScreenDepthDraw&&gDP.otherMode.depthSource==G_ZS_PRIM){
-            static unsigned reports=0;if(reports++<4)LOG(LOG_MINIMAL,"1.13H SCREEN-DEPTH-SURFACE: native primitive-depth quad; on-top visibility trial; eye depth writes disabled; desktop unchanged.");
-        }
-        for (std::uint32_t eye = 0; eye < 2; ++eye) {
-            if(!eyeVisible[eye]){inspector::RouteReason(inspector::Reason::EyeFrustumCull);continue;}
-            perf::Scope eyeSetupTiming(perf::Bucket::EyeSetup);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gEyeFramebuffers[gRenderBank][eye]);
-            const ::rmgxr::viewport_depth::Scope<SurfaceApi> viewportDepth(&surfaceApi,
-                nativeCamera&&stereoGeometry&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&!gScreenDepthDraw&&!manual_draw::current.active&&gDP.otherMode.depthSource==G_ZS_PIXEL&&(gDP.otherMode.depthCompare||gDP.otherMode.depthUpdate),
-                gSP.viewport.vscale[2],gSP.viewport.vtrans[2],&gSP.matrix.projection[0][0],gNativeClipFromGameView[eye].data());
-            if(nativeRasterPair)pairRaster.Eye(kEyeWidth,kEyeHeight);
-            else glViewport(0,0,static_cast<GLsizei>(kEyeWidth),static_cast<GLsizei>(kEyeHeight));
-            if (nativeCamera) {
-                // NativePair disables once; the source scissor box stays untouched.
-            } else if (projectEyeScissor) {
-                glEnable(GL_SCISSOR_TEST);
-                if (gExternalTargets) {
-                    const auto projected = raster_mapping::ProjectScissor(viewport,scissor,source,
-                        gDirectProjection[eye].data(),kEyeWidth,kEyeHeight);
-                    glScissor(projected[0],projected[1],projected[2],projected[3]);
-                } else ApplyEyeScissor(viewport, scissor);
-            } else {
-                glDisable(GL_SCISSOR_TEST);
+        // The ordinary native mesh path can reject both eyes after all
+        // camera, sky and HUD observers ran. Keep source and frame accounting
+        // below, but never enter temporary GL state for an empty eye pair.
+        if (!eyeVisible[0] && !eyeVisible[1]) {
+            inspector::RouteReason(inspector::Reason::EyeFrustumCull);
+            inspector::RouteReason(inspector::Reason::EyeFrustumCull);
+        } else {
+            if (flipWinding) {
+                // The temporary front-face reversal is restored within this pair.
+                previousFrontFace = readBinding(bindings.front, GL_FRONT_FACE);
+                glFrontFace(previousFrontFace == GL_CW ? GL_CCW : GL_CW);
             }
+            {
+            struct SurfaceApi {
+                void GetIntegerv(GLenum p,GLint*v){glGetIntegerv(p,v);}
+                void DepthFunc(GLenum v){glDepthFunc(v);}
+                void DepthMask(GLboolean v){glDepthMask(v);}
+                void GetFloatv(GLenum p,GLfloat*v){glGetFloatv(p,v);}
+                GLboolean IsEnabled(GLenum p){return glIsEnabled(p);}
+                void Enable(GLenum p){glEnable(p);}
+                void Disable(GLenum p){glDisable(p);}
+                void PolygonOffset(float f,float u){glPolygonOffset(f,u);}
+                void DepthRange(float n,float f){glDepthRangef(n,f);}
+            } surfaceApi;
+            const bool orthoFaces=nativeCamera&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&!gScreenDepthDraw&&!gPrimitiveSurfaceDraw&&!gPrimitiveRasterDraw&&!manual_draw::current.active&&gSP.texture.on&&gDP.otherMode.depthCompare&&gDP.otherMode.depthUpdate&&gDP.otherMode.depthSource==G_ZS_PIXEL&&overlay::gSharedPhase.orthographicWorld.Matches(&gSP.matrix.projection[0][0],gDP.colorImage.address);
+            const ::rmgxr::orthographic_scene::FaceScope<SurfaceApi> faceScope(&surfaceApi,orthoFaces);
+            const ScreenAttachmentDepth attachmentDepth(nativeCamera&&gScreenAttachmentDraw,gRoomLightQuad!=nullptr||gTriangleTargetDraw);
+            const ScreenCursorBlend cursorBlend(program,nativeCamera&&gScreenAttachmentCursor);
+            SourceDepthMaskApi sourceMaskApi;float sourceScaleX=0,sourceScaleY=0;GLint sourceFunction=0;
+            GLuint sourceDepth=0;
+            if(nativeCamera&&gPrimitiveRasterDraw&&primitiveRect&&glIsEnabled(GL_DEPTH_TEST)){sourceDepth=RasterSourceDepth(sourceScaleX,sourceScaleY);glGetIntegerv(GL_DEPTH_FUNC,&sourceFunction);}
+            std::array<GLint,4> sourceLocations{-1,-1,-1,-1};
+            if(sourceDepth)sourceLocations={UniformLocation(program,uniform_locations::Slot::SourceDepthMask),UniformLocation(program,uniform_locations::Slot::SourceDepthImage),UniformLocation(program,uniform_locations::Slot::SourceDepthScale),UniformLocation(program,uniform_locations::Slot::SourceDepthCompare)};
+            const ::rmgxr::source_depth_mask::Scope<SourceDepthMaskApi> sourceMask(&sourceMaskApi,sourceLocations,sourceDepth,sourceScaleX,sourceScaleY,gDP.primDepth.z,GLenum(sourceFunction),gD24Sampling);
+            if(nativeCamera&&gPrimitiveRasterDraw&&primitiveRect){static unsigned reports=0;if(reports++<6)LOG(LOG_MINIMAL,"1.13L SOURCE-SPRITE-OCCLUSION active=%u texture=%u function=%u scale=[%.6g %.6g] primitive=%.9g; original target depth sampled only into eyes",unsigned(sourceMask.Active()),sourceDepth,unsigned(sourceFunction),sourceScaleX,sourceScaleY,gDP.primDepth.z);}
+            const screen_depth::SurfaceOverlay<SurfaceApi> surfaceOverlay(&surfaceApi,
+                nativeCamera,gScreenDepthDraw,gDP.otherMode.depthSource==G_ZS_PRIM);
+            const bool surfaceBias=nativeCamera&&(gPrimitiveSurfaceDraw||gCoplanarLayerDraw||overlay::gSharedPhase.orthographicWorld.shadow||overlay::gSharedPhase.orthographicWorld.decal)&&!gEnvironmentDraw&&!rasterGeometry&&!billboard;
+            const ::rmgxr::primitive_surface::DepthBias<SurfaceApi> primitiveBias(&surfaceApi,surfaceBias);
+            if(surfaceBias&&gPrimitiveSurfaceDraw){static unsigned reports=0;if(reports++<4)LOG(LOG_MINIMAL,"1.13J PRIMITIVE-SURFACE: reconstructed planar ground quad; bounded polygon offset, no depth writes; source state restored.");}
+            if(surfaceBias&&gCoplanarLayerDraw){static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"1.14E SOURCE-DEPTH-LAYER: same-camera overlapping world faces with authored closer Z mapping; bounded eye-only bias; source unchanged");}
+            if(nativeCamera&&gScreenDepthDraw&&gDP.otherMode.depthSource==G_ZS_PRIM){
+                static unsigned reports=0;if(reports++<4)LOG(LOG_MINIMAL,"1.13H SCREEN-DEPTH-SURFACE: native primitive-depth quad; on-top visibility trial; eye depth writes disabled; desktop unchanged.");
+            }
+            // If the last pair finished on the right eye, start there. Each
+            // eye still receives the exact same batches in original order.
+            bool instance=false;
+#ifdef OS_WINDOWS
+            // A divided viewport depth range can differ between eyes. Use
+            // the ordinary passes for it, for diagnostics and for clipped eyes.
+            const bool compatible=chain && batch.checkEyesFirst && instanced::indexed &&
+                gSP.viewport.vtrans[2]<=gSP.viewport.vscale[2] &&
+                UniformLocation(program,uniform_locations::Slot::LayerBase)>=0;
+            if (compatible && (instanced::targets.active || (!gMixedRealityMode && !stereo_window::Enabled())))
+                instanced::demand.Mesh();
+            instance=compatible && instanced::targets.active;
+#endif
+            const bool reverse = !instance && chain && batch.Reuse(gEyeFramebuffers[gRenderBank][1]);
+            bool pairedFirst = false;
+            for (std::uint32_t pass = 0; pass < 2; ++pass) {
+                const unsigned eye = reverse ? 1u - pass : pass;
+                if(!eyeVisible[eye]){inspector::RouteReason(inspector::Reason::EyeFrustumCull);continue;}
+                perf::Scope eyeSetupTiming(perf::Bucket::EyeSetup);
+                lastTarget = gEyeFramebuffers[gRenderBank][eye];
+#ifdef OS_WINDOWS
+                if (pass==0 && instance) lastTarget=instanced::targets.fb[2];
+#endif
+                if (!batch.Select(lastTarget))
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, lastTarget);
+                const ::rmgxr::viewport_depth::Scope<SurfaceApi> viewportDepth(&surfaceApi,
+                    nativeCamera&&stereoGeometry&&!rasterGeometry&&!billboard&&!gEnvironmentDraw&&!gScreenDepthDraw&&!manual_draw::current.active&&gDP.otherMode.depthSource==G_ZS_PIXEL&&(gDP.otherMode.depthCompare||gDP.otherMode.depthUpdate),
+                    gSP.viewport.vscale[2],gSP.viewport.vtrans[2],&gSP.matrix.projection[0][0],gNativeClipFromGameView[eye].data());
+                if(nativeRasterPair)pairRaster.Eye(kEyeWidth,kEyeHeight);
+                else glViewport(0,0,static_cast<GLsizei>(kEyeWidth),static_cast<GLsizei>(kEyeHeight));
+                if (nativeCamera) {
+                    // NativePair disables once; the source scissor box stays untouched.
+                } else if (projectEyeScissor) {
+                    glEnable(GL_SCISSOR_TEST);
+                    if (gExternalTargets) {
+                        const auto projected = raster_mapping::ProjectScissor(viewport,scissor,source,
+                            gDirectProjection[eye].data(),kEyeWidth,kEyeHeight);
+                        glScissor(projected[0],projected[1],projected[2],projected[3]);
+                    } else ApplyEyeScissor(viewport, scissor);
+                } else {
+                    glDisable(GL_SCISSOR_TEST);
+                }
 
-            // Native/pixel-domain world/HUD draws are expanded from the
-            // standard 320/640 visible interval into a complete eye. Already
-            // full-screen NDC presentation rectangles are left untouched.
-            SetStereoPass(program, eye == 0 ? -1.0f : 1.0f,
-                          stereoGeometry, !fullscreenRect);
-            const bool combinedNative=SetNativeCameraPass(program,eye,nativeCamera,nativeTransforms,stereoGeometry&&!rasterGeometry&&!billboard);
-            SetDirectProjectionPass(program,eye,source,nativeCamera,combinedNative);
-            inspector::RouteCamera(eye,nativeCamera,nativeTransforms[eye],gDirectSerial,gDP.colorImage.address);
-            // All native eye geometry shares HMD window depth. Mixing the source
-            // viewport remap for triangles with native sprite depth hides sprites.
-            SetIntegerUniform(program,uniform_locations::Slot::ScreenDepth,nativeCamera&&!combinedNative?1:0);
-            if(nativeCamera)ProbeScreenDepth(program,eye,nativeTransforms[eye]);
-            eyeSetupTiming.Stop();
-            if(nativeCamera&&stereoGeometry&&!primitiveRect)ProbeLayerColor(program,eye,false);
-            {perf::Scope eyeTiming(perf::Bucket::EyeCallbacks);if(!gRoomLightQuad||!DrawRoomLightMask())observedDraw();}
-            if(nativeCamera&&stereoGeometry&&!primitiveRect)ProbeLayerColor(program,eye,true);
+                // Native/pixel-domain world/HUD draws are expanded from the
+                // standard 320/640 visible interval into a complete eye. Already
+                // full-screen NDC presentation rectangles are left untouched.
+                // Paired native programs already hold both matrices. Within
+                // this ordinary mesh draw only the eye selector changes.
+                // A right-only draw still performs the entire setup.
+                if (pass == 1 && pairedFirst) {
+                    SetIntegerUniform(program, uniform_locations::Slot::NativeCameraEnabled, 4 + int(eye));
+                } else {
+                    SetStereoPass(program, eye == 0 ? -1.0f : 1.0f,
+                                  stereoGeometry, !fullscreenRect);
+                    const bool paired = SetNativeCameraPass(program, eye, nativeCamera, nativeTransforms,
+                        stereoGeometry && !rasterGeometry && !billboard, instance && pass==0);
+                    SetDirectProjectionPass(program, eye, source, nativeCamera, paired);
+                    pairedFirst = pass == 0 && paired && cullEligible && !inspector::CurrentRoute();
+                    // All native eye geometry shares HMD window depth.
+                    SetIntegerUniform(program,uniform_locations::Slot::ScreenDepth,nativeCamera&&!paired?1:0);
+                }
+#ifdef OS_WINDOWS
+                if (pass==0 && instance && !pairedFirst) {
+                    lastTarget=gEyeFramebuffers[gRenderBank][eye];
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,lastTarget);
+                }
+#endif
+                inspector::RouteCamera(eye,nativeCamera,nativeTransforms[eye],gDirectSerial,gDP.colorImage.address);
+                if(nativeCamera)ProbeScreenDepth(program,eye,nativeTransforms[eye]);
+                eyeSetupTiming.Stop();
+                if(nativeCamera&&stereoGeometry&&!primitiveRect)ProbeLayerColor(program,eye,false);
+#ifdef OS_WINDOWS
+                instanced::issuing=instance && pass==0 && pairedFirst;
+#endif
+                {perf::Scope eyeTiming(perf::Bucket::EyeCallbacks);if(!gRoomLightQuad||!DrawRoomLightMask())observedDraw();}
+#ifdef OS_WINDOWS
+                if (instanced::issuing) {
+                    instanced::issuing=false;
+                    break;
+                }
+#endif
+                if(nativeCamera&&stereoGeometry&&!primitiveRect)ProbeLayerColor(program,eye,true);
+            }
+            } // Restore depth function/write mask before subsequent and source draws.
+            if (flipWinding) glFrontFace(previousFrontFace);
         }
-        } // Restore depth function/write mask before subsequent and source draws.
-        if (flipWinding) glFrontFace(previousFrontFace);
         if(nativeCamera&&billboard){static unsigned n=0;if(++n<=3||n%1000==0)LOG(LOG_MINIMAL,"0.15A WORLD-BILLBOARD draw=%u; shared origin and head-facing orientation",n);}
         if (nativeCamera) {
             static std::uint64_t nativeDraws=0;++nativeDraws;
@@ -1581,15 +1745,27 @@ inline void DrawPair(bool stereoGeometry, bool fullscreenRect, DrawFn&& draw, bo
     // single game image and is no longer an SBS transport for XR.
     perf::Scope restoreTiming(perf::Bucket::StateRestore);
     ResetStereoPass(program);
-    struct RestoreTargetApi{void Bind(GLenum target,GLuint value){glBindFramebuffer(target,value);}}restoreTargetApi;
-    const bool combinedRestore=::rmgxr::framebuffer_restore::Pair(restoreTargetApi,
-        static_cast<GLuint>(originalReadFramebuffer),static_cast<GLuint>(originalDrawFramebuffer));
-    if(perf::Auto().sample){if(combinedRestore)++perf::Auto().combinedRestores;else ++perf::Auto().separateRestores;}
-    if(nativeRasterPair)pairRaster.Restore();
-    else{
-        glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
-        if (projectEyeScissor) glScissor(scissor[0],scissor[1],scissor[2],scissor[3]);
-        if(scissorEnabled)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+    if (eyeVisible[0] || eyeVisible[1]) {
+        struct RestoreTargetApi{void Bind(GLenum target,GLuint value){glBindFramebuffer(target,value);}}restoreTargetApi;
+        GLint actual=0;
+        if (chain && lastTarget) actual = readBinding(bindings.draw, GL_DRAW_FRAMEBUFFER_BINDING);
+        if (chain && lastTarget && GLuint(actual)==lastTarget) {
+            const GLint read = readBinding(bindings.read, GL_READ_FRAMEBUFFER_BINDING);
+            if (read!=originalReadFramebuffer)
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,GLuint(originalReadFramebuffer));
+            batch.Defer(GLuint(originalDrawFramebuffer),lastTarget,
+                [](unsigned target){glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target);});
+        } else {
+            const bool combinedRestore=::rmgxr::framebuffer_restore::Pair(restoreTargetApi,
+                static_cast<GLuint>(originalReadFramebuffer),static_cast<GLuint>(originalDrawFramebuffer));
+            if(perf::Auto().sample){if(combinedRestore)++perf::Auto().combinedRestores;else ++perf::Auto().separateRestores;}
+        }
+        if(nativeRasterPair)pairRaster.Restore();
+        else{
+            glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+            if (projectEyeScissor) glScissor(scissor[0],scissor[1],scissor[2],scissor[3]);
+            if(scissorEnabled)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+        }
     }
     restoreTiming.Stop();
     drawOriginal();
@@ -1614,6 +1790,7 @@ inline void TraceTelephotoFrame(bool sourceDraws){
 
 inline void PublishFrame(bool force,const FrameBuffer* presented)
 {
+    stereo_draw::state.Boundary();
     const bool alreadyDeferred=gDeferSourcePresent;
     gDeferSourcePresent=false;
     gPresentedResidentTitleCard=PresentedResidentTitleCard(presented)||(presented&&PaperLogoMode());
@@ -1648,6 +1825,10 @@ inline void PublishFrame(bool force,const FrameBuffer* presented)
     gSourceCompletion.Reset();
     gPreparationClear.Advance();
     gMrMetadataPending=true;
+#ifdef OS_WINDOWS
+    const auto pairsBeforeFinish=gDirectPairs;
+    const bool hadCap=gCylinderCapPainted, hadSky=gRetainedMixedSky.painted;
+#endif
     FlushCylindricalCap();
     perf::FrameScope frameTiming("plugin",perf::Bucket::Publish);
     frame_environment::EndFrame environmentBoundary;
@@ -1698,6 +1879,14 @@ inline void PublishFrame(bool force,const FrameBuffer* presented)
     gWorldLensHistory.EndFrame(sourceDraws);
     gSourceSurround.EndFrame(sourceDraws);
     FinishSparseFieldFrame(sourceDraws);
+#ifdef OS_WINDOWS
+    // The RSP task may have resolved before a retained sky, model card
+    // or sparse field drew its final pixels. Publish those exact layers.
+    if (instanced::targets.active && (gDirectPairs!=pairsBeforeFinish ||
+        (!hadCap && gCylinderCapPainted) || (!hadSky && gRetainedMixedSky.painted)))
+        stereo_draw::state.resolve=[] { instanced::targets.submit(); };
+    stereo_draw::state.Boundary();
+#endif
     gProjectiveSkyTracker.EndFrame();
     // UI-only frames still contain a current live backdrop. Do not turn the
     // entire scene into a desktop menu or leave its copied background unpublished.

@@ -34,7 +34,7 @@ void release_sdl_backend(struct sdl_backend* sdl_backend);
 
 void sdl_set_frequency(struct sdl_backend* sdl_backend, unsigned int frequency);
 
-void sdl_push_samples(struct sdl_backend* sdl_backend, const void* src, size_t size);
+void sdl_push_samples(struct sdl_backend* sdl_backend, const void* src, size_t size, bool allowStretch = false);
 
 void sdl_set_speed_factor(struct sdl_backend* sdl_backend, unsigned int speed_factor);
 

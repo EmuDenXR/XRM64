@@ -28,6 +28,7 @@ void CoreXRInputSetEnabled(bool on){questEnabled=on;}
 #include "3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRCameraModes.h"
 #include "XR/OpenXRContext.hpp"
 #include "XR/QuestQuickSettings.hpp"
+#include "XR/QuestGameProfile.hpp"
 #include "UserInterface/Widget/VRFixesWidget.hpp"
 #include "UserInterface/Widget/KeybindButton.hpp"
 using namespace UserInterface::Widget;
@@ -201,6 +202,61 @@ class MainWindow:public QWidget {
 #include "vr_open_settings.inl"
 static bool near(float a,float b){return std::abs(a-b)<.00001f;}
 int main(int argc,char**argv){
+ {
+  using Id=SettingsID;
+  const auto section=RMGVRSettings::ProfileSection(RMGVRFixes::TooieUS);
+  const auto other=RMGVRSettings::ProfileSection(RMGVRFixes::KazooieUS);
+  // A queued save must use the captured ROM and never write Banjo keys
+  // to DK64 (even if a stale value arrives in a hidden control).
+  const auto dk=RMGVRSettings::ProfileSection(RMGVRFixes::DK64US);
+  const auto unknown=RMGVRSettings::ProfileSection("Unknown");
+  for(int mode : {0,1,2}) {
+      assert(XR::quest::SavePerformance(dk,{2,60,mode,120,1}));
+      assert(profiles.at({dk,Id::GUI_XR_FixDK64Visibility})==(mode!=0));
+      assert(profiles.at({dk,Id::GUI_XR_FixDK64NoBudget})==(mode==2));
+      for(auto key:{Id::GUI_XR_FixBanjoVisibility, Id::GUI_XR_FixBanjoNoBudget,
+                    Id::GUI_XR_FixWorldVisibility, Id::GUI_XR_GameFPS,
+                    Id::GUI_XR_BTScenes, Id::GUI_XR_BKScenes, Id::GUI_XR_InterpolationFPS})
+          assert(!profiles.count({dk,key}));
+  }
+  assert(XR::quest::SavePerformance(dk,{1,-2,-1,-2}));
+  assert(profiles.at({dk,Id::GUI_XR_FixDK64NoBudget}));
+  assert(XR::quest::SavePerformance(unknown,{0,60,1,120,1}));
+  assert(!profiles.count({unknown,Id::GUI_XR_FixDK64Visibility}));
+  assert(!profiles.count({unknown,Id::GUI_XR_FixBanjoVisibility}));
+  assert(!profiles.count({unknown,Id::GUI_XR_GameFPS}));
+  assert(XR::quest::SavePerformance(other,{0,-2,0,-2}));
+  assert(!profiles.at({other,Id::GUI_XR_FixWorldVisibility}));
+  profiles.clear();
+  // Profiles can move from a dev build to a public build and back.
+  profiles[{section,Id::GUI_XR_InterpolationFPS}]=60;
+  assert(XR::quest::SavePerformance(section,{3,-1,1,0}));
+  assert(CoreSettingsGetBoolValue(Id::GUI_XR_FixBanjoVisibility,section));
+  assert(!CoreSettingsGetBoolValue(Id::GUI_XR_FixBanjoNoBudget,section));
+  assert(CoreSettingsGetIntValue(Id::GUI_XR_GameFPS,section)==-1);
+  assert(CoreSettingsGetIntValue(Id::GUI_XR_PerformanceOverlay,section)==3);
+  assert(!profiles.count({other,Id::GUI_XR_PerformanceOverlay}));
+  assert(!profiles.count({section,Id::GUI_XR_BKScenes}));
+  assert(!profiles.count({section,Id::GUI_XR_BTScenes}));
+  assert(XR::quest::SavePerformance(section,{3,60,1,0,0}));
+  assert(profiles.at({section,Id::GUI_XR_BTScenes})==0);
+  assert(XR::quest::SavePerformance(section,{3,60,1,0,1}));
+  assert(XR::quest::SavePerformance(other,{3,60,1,0,1}));
+  assert(profiles.at({other,Id::GUI_XR_FixWorldVisibility}));
+  assert(!profiles.count({section,Id::GUI_XR_FixWorldVisibility}));
+  assert(XR::quest::SavePerformance(other,{3,-2,-1,-2}));
+  assert(CoreSettingsGetIntValue(Id::GUI_XR_BKScenes,other)==1);
+  assert(XR::quest::SavePerformance(section,{2,60,2,120}));
+  assert(XR::quest::SavePerformance(section,{1,-2,-1,-2}));
+  assert(CoreSettingsGetIntValue(Id::GUI_XR_BTScenes,section)==1);
+  assert(!profiles.count({section,Id::GUI_XR_BKScenes})&&!profiles.count({other,Id::GUI_XR_BTScenes}));
+  assert(CoreSettingsGetIntValue(Id::GUI_XR_PerformanceOverlay,section)==1);
+  assert(CoreSettingsGetIntValue(Id::GUI_XR_GameFPS,section)==60);
+  assert(CoreSettingsGetIntValue(Id::GUI_XR_InterpolationFPS,section)==
+         (RMGVRFixes::DeveloperInterpolation?120:60));
+  assert(CoreSettingsGetBoolValue(Id::GUI_XR_FixBanjoNoBudget,section));
+  profiles.clear();
+ }
  QApplication app(argc,argv);
  {
   using namespace UserInterface::Dialog;

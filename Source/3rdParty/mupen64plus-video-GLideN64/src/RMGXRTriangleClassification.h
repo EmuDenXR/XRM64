@@ -94,7 +94,8 @@ TriangleClassification ClassifyTriangles(const Params&p,bool lle,PresentedBitmap
         MatchTriangleFamily(ClampedNearModelUI(p,lle),TriangleFamily::ClampedModelUi,out.family)||
         MatchTriangleFamily(PresentationIconUI(p,lle),TriangleFamily::PresentationIconUi,out.family)||
         MatchTriangleFamily(ReliefPanelUI(p,lle),TriangleFamily::ReliefPanelUi,out.family)||
-        MatchTriangleFamily((!p.rmgxrScreenSpace&&DK64CounterUI(p,lle))||HudTriangles(p,lle),TriangleFamily::HudTriangles,out.family)||
+        MatchTriangleFamily((!p.rmgxrScreenSpace&&DK64CounterUI(p,lle))||
+            KazooieDialoguePanel(p,lle)||TooieTitleEdge(p,lle)||HudTriangles(p,lle),TriangleFamily::HudTriangles,out.family)||
         MatchTriangleFamily(ModifiedRasterUI(p,p.rmgxrScreenSpace,lle),TriangleFamily::ModifiedRasterUi,out.family)||
         MatchTriangleFamily(ModifiedXYQuadUI(p,p.rmgxrScreenSpace,lle),TriangleFamily::ModifiedQuadUi,out.family)||
         MatchTriangleFamily(PretransformedQuadUI(p,p.rmgxrScreenSpace,lle),TriangleFamily::PretransformedUi,out.family)||

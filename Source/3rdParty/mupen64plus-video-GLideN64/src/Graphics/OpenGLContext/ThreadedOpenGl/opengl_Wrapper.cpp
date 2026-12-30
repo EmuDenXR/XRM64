@@ -1,3 +1,4 @@
+#include "RMGXRBanjoDraw.h"
 #include "opengl_Wrapper.h"
 #include "opengl_WrappedFunctions.h"
 #include "Graphics/OpenGLContext/GLFunctions.h"
@@ -223,6 +224,8 @@ namespace opengl {
 
 	void FunctionWrapper::wrDisable(GLenum cap)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking && cap == GL_SCISSOR_TEST) b.scissor = 0;
 		if (m_threaded_wrapper)
 			executeCommand(GlDisableCommand::get(cap));
 		else
@@ -231,6 +234,8 @@ namespace opengl {
 
 	void FunctionWrapper::wrEnable(GLenum cap)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking && cap == GL_SCISSOR_TEST) b.scissor = 1;
 		if (m_threaded_wrapper)
 			executeCommand(GlEnableCommand::get(cap));
 		else
@@ -239,6 +244,8 @@ namespace opengl {
 
 	void FunctionWrapper::wrDisablei(GLenum target, GLuint index)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking && target == GL_SCISSOR_TEST && !index) b.scissor = 0;
 		if (m_threaded_wrapper)
 			executeCommand(GlDisableiCommand::get(target, index));
 		else
@@ -247,6 +254,8 @@ namespace opengl {
 
 	void FunctionWrapper::wrEnablei(GLenum target, GLuint index)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking && target == GL_SCISSOR_TEST && !index) b.scissor = 1;
 		if (m_threaded_wrapper)
 			executeCommand(GlEnableiCommand::get(target, index));
 		else
@@ -271,6 +280,8 @@ namespace opengl {
 
 	void FunctionWrapper::wrViewport(GLint x, GLint y, GLsizei width, GLsizei height)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking) b.Viewport(x,y,width,height);
 		if (m_threaded_wrapper)
 			executeCommand(GlViewportCommand::get(x, y, width, height));
 		else
@@ -316,6 +327,25 @@ namespace opengl {
 
 	void FunctionWrapper::wrGetIntegerv(GLenum pname, GLint* data)
 	{
+		if (rmgxr::stereo_draw::state.pending) {
+			// Expose the logical draw target. Read bindings, viewport, depth
+			// and sampler state are independent of the deferred draw bind.
+			if (pname == GL_DRAW_FRAMEBUFFER_BINDING) {
+				*data = GLint(rmgxr::stereo_draw::state.source);
+				return;
+			}
+			switch (pname) {
+			case GL_VIEWPORT: case GL_CURRENT_PROGRAM: case GL_READ_FRAMEBUFFER_BINDING:
+			case GL_FRONT_FACE: case GL_DEPTH_FUNC: case GL_SCISSOR_BOX:
+			case GL_ACTIVE_TEXTURE: case GL_TEXTURE_BINDING_2D:
+			case GL_ARRAY_BUFFER_BINDING: case GL_ELEMENT_ARRAY_BUFFER_BINDING:
+			case GL_PIXEL_UNPACK_BUFFER_BINDING: case GL_UNPACK_ALIGNMENT:
+			case GL_UNPACK_ROW_LENGTH: case GL_UNPACK_SKIP_PIXELS: case GL_UNPACK_SKIP_ROWS:
+				break;
+			default:
+				rmgxr::stereo_draw::state.Flush();
+			}
+		}
 		if (m_threaded_wrapper)
 			executeCommand(GlGetIntegervCommand::get(pname, data));
 		else
@@ -368,6 +398,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrDrawArrays(GLenum mode, GLint first, GLsizei count, GLsizei instances)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper) {
 			if (m_fastVertexAttributes) {
 				executeCommand(GlDrawArraysCommand::get(mode, first, count, instances));
@@ -400,6 +431,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrDrawElements(GLenum mode, GLsizei count, GLenum type, const void *indices)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (!m_threaded_wrapper) {
 			ptrDrawElements(mode, count, type, indices);
 			return;
@@ -459,6 +491,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrClear(GLbitfield mask)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper)
 			executeCommand(GlClearCommand::get(mask));
 		else
@@ -467,6 +500,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrClearBufferfv(GLenum buffer, GLint drawbuffer, const GLfloat *value)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (!m_threaded_wrapper) {
 			ptrClearBufferfv(buffer, drawbuffer, value);
 			return;
@@ -500,6 +534,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrDeleteTextures(GLsizei n, const GLuint *textures)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper) {
 			PoolBufferPointer texture = OpenGlCommand::m_ringBufferPool.createPoolBuffer(reinterpret_cast<const char*>(textures), n*sizeof(GLuint));
 			executeCommand(GlDeleteTexturesCommand::get(n, texture));
@@ -620,6 +655,8 @@ namespace opengl {
 
 	void FunctionWrapper::wrUseProgram(GLuint program)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking) b.program = int(program);
 		if (m_threaded_wrapper)
 			executeCommand(GlUseProgramCommand::get(program));
 		else
@@ -723,6 +760,8 @@ namespace opengl {
 
 	void FunctionWrapper::wrDeleteProgram(GLuint program)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking) b.program = -1;
 		if (m_threaded_wrapper)
 			executeCommand(GlDeleteProgramCommand::get(program));
 		else
@@ -845,6 +884,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrDrawBuffers(GLsizei n, const GLenum *bufs)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper) {
 			PoolBufferPointer bufsPtr = OpenGlCommand::m_ringBufferPool.createPoolBuffer(reinterpret_cast<const char*>(bufs), n*sizeof(GLenum));
 			executeCommand(GlDrawBuffersCommand::get(n, bufsPtr));
@@ -862,6 +902,13 @@ namespace opengl {
 
 	void FunctionWrapper::wrBindFramebuffer(GLenum target, GLuint framebuffer)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking) {
+            if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) b.draw = int(framebuffer);
+            if (target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER) b.read = int(framebuffer);
+        }
+		if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER)
+			rmgxr::stereo_draw::state.pending = nullptr;
 		if (m_threaded_wrapper)
 			executeCommand(GlBindFramebufferCommand::get(target, framebuffer));
 		else
@@ -870,6 +917,9 @@ namespace opengl {
 
 	void FunctionWrapper::wrDeleteFramebuffers(GLsizei n, const GLuint *framebuffers)
 	{
+        auto& b = rmgxr::stereo_draw::state.gl;
+        if (b.tracking) b.draw = b.read = -1;
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper) {
 			PoolBufferPointer framebuffersPtr = OpenGlCommand::m_ringBufferPool.createPoolBuffer(reinterpret_cast<const char*>(framebuffers), n*sizeof(GLuint));
 			executeCommand(GlDeleteFramebuffersCommand::get(n, framebuffersPtr));
@@ -879,6 +929,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper)
 			executeCommand(GlFramebufferTexture2DCommand::get(target, attachment, textarget, texture, level));
 		else
@@ -927,6 +978,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrDeleteRenderbuffers(GLsizei n, const GLuint *renderbuffers)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper) {
 			PoolBufferPointer renderbuffersPtr = OpenGlCommand::m_ringBufferPool.createPoolBuffer(reinterpret_cast<const char*>(renderbuffers), n*sizeof(GLuint));
 			executeCommand(GlDeleteRenderbuffersCommand::get(n, renderbuffersPtr));
@@ -936,6 +988,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrFramebufferRenderbuffer(GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper)
 			executeCommand(GlFramebufferRenderbufferCommand::get(target, attachment, renderbuffertarget, renderbuffer));
 		else
@@ -944,6 +997,7 @@ namespace opengl {
 
 	GLenum FunctionWrapper::wrCheckFramebufferStatus(GLenum target)
 	{
+		rmgxr::stereo_draw::state.Flush();
 #ifdef GL_DEBUG
 		GLenum returnValue;
 
@@ -960,6 +1014,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper)
 			executeCommand(GlBlitFramebufferCommand::get(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter));
 		else
@@ -1143,6 +1198,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrInvalidateFramebuffer(GLenum target, GLsizei numAttachments, const GLenum *attachments)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper) {
 			PoolBufferPointer attachmentsPtr = OpenGlCommand::m_ringBufferPool.createPoolBuffer(reinterpret_cast<const char*>(attachments), numAttachments*sizeof(GLenum));
 			executeCommand(GlInvalidateFramebufferCommand::get(target, numAttachments, attachmentsPtr));
@@ -1378,6 +1434,7 @@ namespace opengl {
 	void FunctionWrapper::wrDrawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type,
 		const u16* indices, GLint basevertex)
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper)
 			executeCommand(GlDrawRangeElementsBaseVertexCommand::get(mode, start, end, count, type, indices, basevertex));
 		else
@@ -1394,6 +1451,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrFinish()
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper)
 			executeCommand(GlFinishCommand::get());
 		else
@@ -1402,6 +1460,7 @@ namespace opengl {
 
 	void FunctionWrapper::wrFlush()
 	{
+		rmgxr::stereo_draw::state.Flush();
 		if (m_threaded_wrapper)
 			executeCommand(GlFlushCommand::get());
 		else

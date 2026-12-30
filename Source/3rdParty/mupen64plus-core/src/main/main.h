@@ -24,6 +24,7 @@
 #define __MAIN_H__
 
 #include <stdint.h>
+#include <stddef.h>
 
 #include "api/m64p_types.h"
 #include "main/cheat.h"
@@ -61,6 +62,9 @@ const char* get_savestatefilename(void);
 
 void new_frame(void);
 void new_vi(void);
+void rmgxr_process_graphics_task(const uint32_t *dmem);
+void rmgxr_banjo_state_loaded(void);
+void rmgxr_banjo_state_copy(char *copy,size_t bytes);
 
 void main_switch_next_pak(int control_id);
 void main_switch_plugin_pak(int control_id);

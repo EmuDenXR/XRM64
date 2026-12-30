@@ -1144,16 +1144,316 @@ static void rmgxr_conker_cull_tick(void)
 #include "RmgXrTooie.h"
 #include "RmgXrKazooieLoad.h"
 #include "RmgXrTooieTask.h"
+#include "RmgXrTooieCycles.h"
 #include "RmgXrBanjoBudget.h"
+#include "RmgXrBanjoFps.h"
+#include "RmgXrBTGeometry.h"
+#include "RmgXrFrameStats.h"
+#include "RmgXrDK64Visibility.h"
+#include <stdatomic.h>
+
+/* UI requests only change this mailbox. Its low two bits hold the policy
+ * (3 inherits the launch profile), then the game and a session number.
+ * The video plug-in sees only the value consumed by the emulation thread. */
+static atomic_uint xr_visibility_request;
+static atomic_int xr_visibility_launch=-1;
+static atomic_int xr_visibility_applied = -1;
+static int xr_visibility_mode = -1;
+static unsigned xr_visibility_game(const char *md5)
+{
+    if (!md5) return 0;
+    if (!strcmp(md5, RMGXR_KAZOOIE_US_MD5)) return 4;
+    if (!strcmp(md5, RMGXR_TOOIE_US_MD5)) return 8;
+    if (!strcmp(md5, RMGXR_DK64_US_MD5)) return 12;
+    return 0;
+}
+static void xr_visibility_session(int start)
+{
+    unsigned epoch=(atomic_load(&xr_visibility_request)+16u)&0x7ffffff0u;
+    unsigned game=0;
+    if (start && !netplay_is_init() && rmgxr_visibility_requested(
+        getenv("RMG_XR_GAME_VISIBILITY_FIXES"),"1",getenv("RMG_XR_NATIVE_CAMERA"),getenv("RMG_XR_DIRECT_EYES")))
+        game=xr_visibility_game(ROM_SETTINGS.MD5);
+    int launch=-1;
+    if (game==12u) launch=dk64_mode(getenv("RMG_XR_DK64_WORLD_VISIBILITY"));
+    else if (game) {
+        const char *flag=getenv(game==4u ? "RMG_XR_KAZOOIE_CULL" : "RMG_XR_TOOIE_CULL");
+        const char *policy=getenv("RMG_XR_BANJO_CULL_MODE");
+        launch=!flag || strcmp(flag,"1") ? 0 :
+            !policy || !strcmp(policy,"adaptive") ? 1 : !strcmp(policy,"enabled") ? 2 : 0;
+    }
+    atomic_store(&xr_visibility_launch,launch);
+    xr_visibility_mode=-1;
+    atomic_store(&xr_visibility_applied,-1);
+    atomic_store(&xr_visibility_request,epoch|game|3u);
+}
+EXPORT int CALL RMGXR_SetLiveVisibility(const char *md5,int mode)
+{
+    unsigned game=xr_visibility_game(md5);
+    unsigned previous=atomic_load(&xr_visibility_request);
+    if (!game || (previous&12u)!=game || (unsigned)mode>2u) return 0;
+    return atomic_compare_exchange_strong(&xr_visibility_request,&previous,
+        (previous&~3u)|(unsigned)mode) ? (int)previous : 0;
+}
+EXPORT int CALL RMGXR_RestoreLiveVisibility(const char *md5,int token)
+{
+    unsigned game=xr_visibility_game(md5);
+    unsigned current=atomic_load(&xr_visibility_request);
+    if (!game || (current&12u)!=game || ((current^(unsigned)token)&~3u)) return 0;
+    return atomic_compare_exchange_strong(&xr_visibility_request,&current,(unsigned)token);
+}
+EXPORT int CALL RMGXR_LiveVisibility(void)
+{
+    return atomic_load(&xr_visibility_applied);
+}
 
 static rmgxr_banjo_budget banjo_budget;
 static rmgxr_tooie_load tooie_load;
 static rmgxr_bk_load bk_load;
+static rmgxr_banjo_margin banjo_margin;
 static int banjo_last_gate=-1,banjo_last_status=-99;
+
+static rmgxr_banjo_rate banjo_rate;
+static atomic_uint banjo_request;
+/* Independent from the rate so undoing one preview never rolls back
+ * the other. Seed each session from its own game profile. */
+static atomic_uint banjo_scene_request;
+static atomic_int banjo_applied=-2;
+/* The audio plug-in reads this only when a PCM block arrives. Never let
+ * it inspect live RDRAM, settings, or a non-atomic scheduler field. */
+static atomic_int tooie_audio_assist;
+EXPORT int CALL RMGXR_TooieAudioAssist(void)
+{
+    return atomic_load(&tooie_audio_assist);
+}
+/* Published at VI boundaries. A session reset also clears the origin
+ * baseline so a previous game's framebuffer never counts as a new frame. */
+static uint32_t xr_last_origin;
+static atomic_uint xr_vi_count, xr_flips;
+static atomic_int xr_timing, xr_visibility_tier=-1;
+EXPORT void CALL RMGXR_ReadFrameStatsV1(rmgxr_frame_stats *out)
+{
+    out->vi=atomic_load(&xr_vi_count);
+    out->flips=atomic_load(&xr_flips);
+    out->game_mode=atomic_load(&banjo_applied);
+    out->visibility=rmgxr_visibility_selection(atomic_load(&xr_visibility_request),
+                                               atomic_load(&xr_visibility_launch));
+    out->tier=atomic_load(&xr_visibility_tier);
+    out->timing=atomic_load(&xr_timing);
+}
+static unsigned banjo_original_cycles,banjo_original_shift;
+static int banjo_mode;
+
+/* The ROM revision and netplay gates are resolved at launch. The recompiler
+ * reads this only when emitting a block, never from a UI thread. */
+int rmgxr_tooie_fixed_60(void)
+{
+    return banjo_fixed_tooie(banjo_rate.game,banjo_mode);
+}
+
+static bt_geometry tooie_history;
+
+static void reset_demo_rendering(void)
+{
+    banjo_rate.demo=banjo_rate.demo_ready=0;
+    memset(&banjo_rate.text,0,sizeof(banjo_rate.text));
+    tooie_history.room=tooie_history.pc=tooie_history.pending=0;
+}
+
+/* The HLE graphics callback consumes the list synchronously. Retire
+ * temporary transforms before the guest, savestates or the second
+ * submission can read them. No extra game update or input read. */
+void rmgxr_process_graphics_task(const uint32_t *dmem)
+{
+    if (banjo_rate.game==BANJO_RATE_TOOIE) {
+        uint32_t *ram=g_dev.rdram.dram;
+        const size_t bytes=g_dev.rdram.dram_size;
+        if (((banjo_mode==-1 && banjo_rate.bt_scenes) || banjo_rate.demo || tooie_history.pending) &&
+            !bt_recording(ram,bytes) && (bt_paired_speech(ram,bytes) || tooie_history.pending)) {
+            bt_draw draw;
+            const uint32_t pc=dmem[0xff0/4]&0x7fffffffU;
+            if (bt_draw_begin(&tooie_history,&draw,ram,bytes,pc,dmem[0xff4/4],banjo_rate.demo)) {
+                banjo_rate.demo_ready=1;
+                gfx.processDList();
+                bt_draw_end(&tooie_history,&draw);
+                return;
+            }
+        }
+        banjo_rate.demo_ready=0;
+        tooie_history.room=tooie_history.pc=tooie_history.pending=0;
+    }
+    gfx.processDList();
+}
+static rmgxr_banjo_pressure banjo_pressure;
+
+static unsigned banjo_rate_game(const char *md5)
+{
+    if (md5 && !strcmp(md5,RMGXR_KAZOOIE_US_MD5)) return BANJO_RATE_KAZOOIE;
+    if (md5 && !strcmp(md5,RMGXR_TOOIE_US_MD5)) return BANJO_RATE_TOOIE;
+    return BANJO_RATE_OFF;
+}
+
+/* Keep the existing ABI. Each scene request is scoped to the active
+ * Banjo game and session, just like the independent game rate request. */
+EXPORT int CALL RMGXR_LiveBKScenes(void)
+{
+    const unsigned request=atomic_load(&banjo_scene_request);
+    const unsigned game=(request>>2)&3U;
+    return game==BANJO_RATE_KAZOOIE || game==BANJO_RATE_TOOIE ? (int)(request&1U) : -1;
+}
+
+EXPORT int CALL RMGXR_SetLiveBKScenes(const char *md5,int enabled)
+{
+    if ((unsigned)enabled>1u) return 0;
+    unsigned previous=atomic_load(&banjo_scene_request);
+    const unsigned next=banjo_rate_request(previous,banjo_rate_game(md5),enabled ? 60 : 0);
+    return next && atomic_compare_exchange_strong(&banjo_scene_request,&previous,next) ? (int)previous : 0;
+}
+
+EXPORT int CALL RMGXR_RestoreLiveBKScenes(const char *md5,int token)
+{
+    unsigned current=atomic_load(&banjo_scene_request);
+    return ((unsigned)token&3u)<=1u &&
+        banjo_rate_can_restore(current,banjo_rate_game(md5),(unsigned)token) &&
+        atomic_compare_exchange_strong(&banjo_scene_request,&current,(unsigned)token);
+}
+
+EXPORT int CALL RMGXR_SetLiveGameFPS(const char *md5,int rate)
+{
+    unsigned previous=atomic_load(&banjo_request);
+    const unsigned next=banjo_rate_request(previous,banjo_rate_game(md5),rate);
+    return next && atomic_compare_exchange_strong(&banjo_request,&previous,next) ? (int)previous : 0;
+}
+
+EXPORT int CALL RMGXR_RestoreLiveGameFPS(const char *md5,int token)
+{
+    unsigned current=atomic_load(&banjo_request);
+    return banjo_rate_can_restore(current,banjo_rate_game(md5),(unsigned)token)
+        && atomic_compare_exchange_strong(&banjo_request,&current,(unsigned)token);
+}
+
+EXPORT int CALL RMGXR_LiveGameFPS(void)
+{
+    return atomic_load(&banjo_applied);
+}
+
+static void banjo_rate_init(uint32_t *cycles,uint32_t *shift)
+{
+    const char *option=getenv("RMG_XR_BANJO_FPS");
+    banjo_rate.game=netplay_is_init() ? BANJO_RATE_OFF : banjo_rate_game(ROM_SETTINGS.MD5);
+    memset(&banjo_rate.dialogue,0,sizeof(banjo_rate.dialogue));
+    banjo_rate.title=banjo_rate.owns_wait=0;
+    reset_demo_rendering();
+    const char *intro=getenv("RMG_XR_BANJO_TEST_INTRO");
+    banjo_rate.test_intro=intro && !strcmp(intro,"1");
+    banjo_original_cycles=*cycles;
+    banjo_original_shift=*shift;
+    banjo_mode=0;
+    if (banjo_rate.game && option) {
+        if (!strcmp(option,"60")) banjo_mode=60;
+        else if (!strcmp(option,"-1")) banjo_mode=-1;
+    }
+    memset(&banjo_pressure,0,sizeof(banjo_pressure));
+    banjo_rate_budget(banjo_rate.game,banjo_mode,cycles,shift);
+}
+
+static void banjo_rate_publish(int start)
+{
+    unsigned game=start ? banjo_rate.game : BANJO_RATE_OFF;
+#if !defined(NEW_DYNAREC) && !defined(NO_ASM)
+    /* The legacy recompiler embeds the shift without a safe redispatch. */
+    if (g_dev.r4300.emumode==EMUMODE_DYNAREC) game=BANJO_RATE_OFF;
+#endif
+    atomic_store(&tooie_audio_assist,0);
+    xr_last_origin=0;
+    atomic_store(&xr_vi_count,0);
+    atomic_store(&xr_flips,0);
+    atomic_store(&xr_timing,0);
+    atomic_store(&xr_visibility_tier,-1);
+    atomic_store(&banjo_request,banjo_rate_session(atomic_load(&banjo_request),game,banjo_mode));
+    const char *scenes=game==BANJO_RATE_KAZOOIE ? getenv("RMG_XR_BK_SCENES") :
+                       game==BANJO_RATE_TOOIE ? getenv("RMG_XR_BT_SCENES") : NULL;
+    atomic_store(&banjo_scene_request,banjo_scene_session(atomic_load(&banjo_scene_request),game,scenes));
+    atomic_store(&banjo_applied,game ? banjo_mode : -2);
+}
+
+static void banjo_rate_vi(void)
+{
+    const unsigned code=atomic_load(&banjo_request)&3U;
+    const int scenes=(atomic_load(&banjo_scene_request)&3U)==1U;
+    banjo_rate.bk_scenes=banjo_rate.game==BANJO_RATE_KAZOOIE && scenes;
+    banjo_rate.bt_scenes=banjo_rate.game==BANJO_RATE_TOOIE && scenes;
+    const int next=code==2 ? -1 : code==1 ? 60 : 0;
+    if (next!=banjo_mode) {
+        memset(&banjo_pressure,0,sizeof(banjo_pressure));
+        struct cp0 *cp0=&g_dev.r4300.cp0;
+        unsigned cycles=banjo_original_cycles,shift=banjo_original_shift;
+        banjo_rate_budget(banjo_rate.game,next,&cycles,&shift);
+        if (cycles!=cp0->count_per_op || shift!=cp0->count_per_op_denom_pot ||
+            banjo_fixed_tooie(banjo_rate.game,next)!=rmgxr_tooie_fixed_60()) {
+            cp0->count_per_op=cycles;
+            cp0->count_per_op_denom_pot=shift;
+#ifdef NEW_DYNAREC
+            if (g_dev.r4300.emumode==EMUMODE_DYNAREC) new_dynarec_retire_timing_blocks();
+#endif
+        }
+    }
+    if (next==-1 && (!l_MainSpeedLimit || l_SpeedFactor!=100 || g_rom_pause ||
+        l_FrameAdvance || reset_limiter_schedule || !banjo_wait_present(banjo_rate.game,g_dev.rdram.dram,g_dev.rdram.dram_size) ||
+        !banjo_native_wait(&banjo_rate,g_dev.rdram.dram,g_dev.rdram.dram_size)))
+        memset(&banjo_pressure,0,sizeof(banjo_pressure));
+    else if (next==-1 && banjo_rate.game==BANJO_RATE_KAZOOIE) {
+        const uint32_t *ram=g_dev.rdram.dram;
+        const int paced=banjo_rate.bk_scenes && ((ram[0x382f50/4]>>16)!=0xffff || ram[0x3835d4/4]==0x1e);
+        banjo_scene_budget(&banjo_pressure,paced ? banjo_native_wait(&banjo_rate,ram,g_dev.rdram.dram_size) : 0);
+    } else if (next==-1 && banjo_rate.game==BANJO_RATE_TOOIE) {
+        const uint32_t *ram=g_dev.rdram.dram;
+        const size_t bytes=g_dev.rdram.dram_size;
+        banjo_scene_budget(&banjo_pressure,bt_paired_speech(ram,bytes) ? 2 : bt_scene_wait(ram,bytes));
+    }
+    banjo_rate_tick(&banjo_rate,g_dev.rdram.dram,g_dev.rdram.dram_size,next,banjo_pressure.limited,
+                    rmgxr_sm64_invalidate,&g_dev.r4300);
+    atomic_store(&xr_timing,(banjo_rate.dialogue.period || banjo_rate.text.module) ? 3 :
+        (banjo_rate.owns_wait || banjo_rate.demo) ? 1 : banjo_pressure.limited ? 2 : 0);
+    atomic_store(&tooie_audio_assist,banjo_rate.game==BANJO_RATE_TOOIE &&
+        next==60 && banjo_rate.owns_wait==2 && l_MainSpeedLimit && l_SpeedFactor==100 &&
+        !g_rom_pause && !l_FrameAdvance && !reset_limiter_schedule);
+    if (next!=banjo_mode) {
+        banjo_mode=next;
+        atomic_store(&banjo_applied,next);
+    }
+}
+
+void rmgxr_banjo_state_loaded(void)
+{
+    xr_last_origin=0;
+    banjo_budget.spiralDense=0;
+    banjo_budget.burst=0;
+    atomic_store(&tooie_audio_assist,0);
+    banjo_rate.title=banjo_rate.owns_wait=0;
+    reset_demo_rendering();
+    memset(&banjo_rate.dialogue,0,sizeof(banjo_rate.dialogue));
+    memset(&banjo_pressure,0,sizeof(banjo_pressure));
+}
+
+void rmgxr_banjo_state_copy(char *copy,size_t bytes)
+{
+    /* Both state formats write little-endian words. Do not leak the
+     * temporary wait into an original-speed session or other emulator. */
+    if (banjo_rate.game==BANJO_RATE_TOOIE)
+        bt_demo_restore(banjo_rate.demo,copy,bytes,NULL,NULL);
+    bt_text_restore(&banjo_rate.text,copy,bytes,NULL,NULL);
+    bk_title_restore(banjo_rate.title,copy,bytes);
+    bk_dialogue_restore(&banjo_rate.dialogue,copy,bytes,NULL,NULL);
+    if (!banjo_rate.owns_wait || !banjo_wait_present(banjo_rate.game,g_dev.rdram.dram,bytes)) return;
+    const unsigned offset=banjo_wait_offset(banjo_rate.game);
+    if (copy[offset]==1 && !copy[offset+1] && !copy[offset+2] && !copy[offset+3])
+        copy[offset]=(char)banjo_rate.owns_wait;
+}
 
 /* Evaluate only at a CPU safe point. Re-check after state loads, including
  * disabled sessions that may have loaded a state with wider culling planes. */
-static void rmgxr_banjo_visibility_tick(void)
+static int rmgxr_banjo_visibility_tick(int video_mode)
 {
     const char *md5=ROM_SETTINGS.MD5;
     const int bk=strcmp(md5,RMGXR_KAZOOIE_US_MD5)==0;
@@ -1161,7 +1461,8 @@ static void rmgxr_banjo_visibility_tick(void)
     int requested,result,gate,fixed;
     const char *policy;
     uint32_t used=0;
-    if (!bk && strcmp(md5,RMGXR_TOOIE_US_MD5)!=0) return;
+    if (!bk && strcmp(md5,RMGXR_TOOIE_US_MD5)!=0) return video_mode;
+    const unsigned opening=bk ? rmgxr_bk_opening_map(g_dev.rdram.dram,g_dev.rdram.dram_size) : 0;
     flag=getenv(bk ? "RMG_XR_KAZOOIE_CULL" : "RMG_XR_TOOIE_CULL");
     requested=flag && strcmp(flag,"1")==0 && rmgxr_visibility_requested(
         getenv("RMG_XR_GAME_VISIBILITY_FIXES"),flag,getenv("RMG_XR_NATIVE_CAMERA"),
@@ -1169,26 +1470,51 @@ static void rmgxr_banjo_visibility_tick(void)
     policy=getenv("RMG_XR_BANJO_CULL_MODE");
     fixed=policy && !strcmp(policy,"enabled");
     if(policy && !fixed && strcmp(policy,"adaptive"))requested=0;
+    if (xr_visibility_mode>=0) {
+        requested=xr_visibility_mode!=0;
+        fixed=xr_visibility_mode==2;
+    }
     gate=requested;
+    /* Restore existing actor patches through the normal off path. Keep
+     * the user's live request intact across both opening maps. */
+    if (opening) requested=0;
     if (requested) {
         if (bk) used=bk_display_list_load(g_dev.rdram.dram,g_dev.rdram.dram_size);
         else rmgxr_tooie_task(g_dev.rdram.dram,g_dev.rdram.dram_size,&used);
-        requested=rmgxr_banjo_allow(&banjo_budget,used,bk?BK_DL_COMMANDS:3800U);
-        if (bk && g_dev.rdram.dram_size>=0x3835d8U)
-            requested=(fixed?rmgxr_bk_fixed:rmgxr_bk_range)(&bk_load,g_dev.rdram.dram[0x3835d4U/4U],
-                g_dev.rdram.dram[0x381fc8U/4U],used,requested);
-        if (!bk && requested) requested=fixed?4:rmgxr_tooie_range(&tooie_load,used);
+        const int spiral = !bk && fixed && rmgxr_tooie_fixed_60() &&
+            g_dev.rdram.dram_size>=0x132dc4U && g_dev.rdram.dram[0x132dc0U/4U]==0x200afU;
+        requested=rmgxr_banjo_allow_scene(&banjo_budget,used,bk?BK_DL_COMMANDS:3800U,spiral);
+        if (bk && g_dev.rdram.dram_size>=0x3835d8U) {
+            const unsigned scene=g_dev.rdram.dram[0x3835d4U/4U];
+            const unsigned cells=g_dev.rdram.dram[0x381fc8U/4U];
+            requested=(fixed?rmgxr_bk_fixed:rmgxr_bk_range)(&bk_load,scene,cells,used,requested);
+            requested=rmgxr_bk_margin(&banjo_margin,scene,cells,used,requested,fixed);
+            requested=rmgxr_bk_demo_range(scene,cells,g_dev.rdram.dram[0x37e8e4U/4U],requested);
+        }
+        if (!bk) {
+            if (fixed) requested=requested?(banjo_budget.spiralDense?6:4):0;
+            else {
+                const unsigned room=g_dev.rdram.dram_size>=0x132dc4U ?
+                    g_dev.rdram.dram[0x132dc0U/4U] : 0U;
+                const unsigned scene=(room>>16)==2U ? room&0xffffU : 0U;
+                requested=rmgxr_bt_margin(&banjo_margin,scene,used,
+                    rmgxr_tooie_adaptive(&tooie_load,scene,used,requested));
+            }
+        }
     } else {
         memset(&banjo_budget,0,sizeof(banjo_budget));
         memset(&tooie_load,0,sizeof(tooie_load));
         memset(&bk_load,0,sizeof(bk_load));
+        memset(&banjo_margin,0,sizeof(banjo_margin));
     }
     result=(bk ? rmgxr_kazooie_tick : rmgxr_tooie_tick)(g_dev.rdram.dram,
         g_dev.rdram.dram_size,md5,requested,rmgxr_sm64_invalidate,&g_dev.r4300);
+    const int active=result==RMGXR_CULL_APPLIED || result==RMGXR_CULL_ACTIVE;
+    atomic_store(&xr_visibility_tier,!gate ? -1 : !requested ? 0 : active ? requested : -2);
     /* Optional test trace. Avoid per-frame I/O, including while the
      * renderer stays in the same tier. No ROM paths or player data. */
     {
-        int state=gate ? requested : -1;
+        int state=opening ? -(int)opening : gate ? requested : -1;
         int status=result==RMGXR_CULL_APPLIED?RMGXR_CULL_ACTIVE:result;
         if (state!=banjo_last_gate || status!=banjo_last_status) {
             const char *path=getenv("RMG_XR_BANJO_VISIBILITY_LOG");
@@ -1198,8 +1524,10 @@ static void rmgxr_banjo_visibility_tick(void)
                 FILE *log=fopen(path,"a");
                 if (log) {
                     fprintf(log,"%s mode=%s status=%s (%d) commands=%u\n",
-                        bk?"Kazooie":"Tooie",state<0?"disabled":state==0?"budget":
-                        state==2?"compact":state==3?(bk?"extended":"dense"):state==4?"fixed":"wide",status==RMGXR_CULL_ACTIVE?"active":
+                        bk?"Kazooie":"Tooie",opening==BK_RARE_LOGO?"rare-logo":
+                        opening==BK_OPENING_SONG?"opening-song":state<0?"disabled":state==0?"budget":
+                        state==6?"fixed-dense":state==2?"compact":state==3?(bk?"extended":"dense"):state==5?"margin":state==4?(bk?"compact-plus":"fixed"):"wide",
+                        status==RMGXR_CULL_ACTIVE?"active":
                         status<0?"refused":status==RMGXR_CULL_RESTORED?"restored":"idle",
                         result,(unsigned)used);
                     fclose(log);
@@ -1210,16 +1538,17 @@ static void rmgxr_banjo_visibility_tick(void)
     if (result==RMGXR_CULL_APPLIED || result==RMGXR_CULL_RESTORED)
         DebugMessage(M64MSG_INFO,"Banjo VR %s visibility %s",bk?"Kazooie":"Tooie",
             result==RMGXR_CULL_APPLIED?"extended":"restored");
+    /* The graphics plug-in also expands terrain independently of actors. */
+    return opening ? 0 : video_mode;
 }
 
-#include "RmgXrDK64Visibility.h"
 static void rmgxr_dk64_visibility_tick(void)
 {
     static int previous=999,previousGate=-1,previousSurface=999,previousSurfaceGate=-1;
     static int mapActive=0;
     const char*flag=getenv("RMG_XR_DK64_WORLD_VISIBILITY");
     const int known=strcmp(ROM_SETTINGS.MD5,RMGXR_DK64_US_MD5)==0;
-    const int policy=dk64_mode(flag);
+    const int policy=xr_visibility_mode>=0 ? xr_visibility_mode : dk64_mode(flag);
     const int selected=known && policy!=DK64_OFF && rmgxr_visibility_requested(
         getenv("RMG_XR_GAME_VISIBILITY_FIXES"),"1",getenv("RMG_XR_NATIVE_CAMERA"),getenv("RMG_XR_DIRECT_EYES"));
     const int surfaceSelected=selected;
@@ -1287,6 +1616,9 @@ static void rmgxr_dk64_visibility_tick(void)
         if(path&&path[0]){FILE*log=fopen(path,"a");if(log){fprintf(log,"DK64 animated-surface status=%d gate=%d\n",surface,surfaceGate);fclose(log);}}
     }
     previousSurface=surface;previousSurfaceGate=surfaceGate;
+    atomic_store(&xr_visibility_tier,rmgxr_dk64_visibility_tier(selected,
+        gate || isles==DK64_ISLES_SECTIONS || surfaceGate,
+        mapActive || surface==RMGXR_CULL_APPLIED || surface==RMGXR_CULL_ACTIVE));
     /* Render call sites only: actor models, props, billboards, the resident
      * render tree and distance fade. The old broad actor function stays rollback-only. */
     {
@@ -1444,12 +1776,27 @@ static void rmgxr_conker_sky_tick(void)
 
 void new_vi(void)
 {
+    if (rmgxr_vi_flip(&xr_last_origin,g_dev.vi.regs[VI_ORIGIN_REG],g_dev.vi.regs[VI_STATUS_REG]))
+        atomic_fetch_add(&xr_flips,1);
+    atomic_fetch_add(&xr_vi_count,1);
     if(rmgxr_core_timing_active)rmgxr_ct_enter(&rmgxr_core_times,SDL_GetPerformanceCounter());
     rmgxr_conker_sky_tick(); /* same CPU-thread/cache-safe point as visibility adapters */
     rmgxr_sm64_cull_tick(); // CPU thread, same scheduling point as cheat cache-safe writes.
     rmgxr_conker_cull_tick();
-    rmgxr_banjo_visibility_tick();
+    const unsigned live=atomic_load(&xr_visibility_request)&3u;
+    const int next=live==3u ? -1 : (int)live;
+    if (next!=xr_visibility_mode) {
+        memset(&banjo_budget,0,sizeof(banjo_budget));
+        memset(&bk_load,0,sizeof(bk_load));
+        memset(&tooie_load,0,sizeof(tooie_load));
+        memset(&banjo_margin,0,sizeof(banjo_margin));
+        memset(&dk64_extra_budget,0,sizeof(dk64_extra_budget));
+        xr_visibility_mode=next;
+    }
+    const int video_mode=rmgxr_banjo_visibility_tick(next);
+    if (banjo_rate.game) banjo_rate_vi();
     rmgxr_dk64_visibility_tick();
+    if (atomic_load(&xr_visibility_applied)!=video_mode) atomic_store(&xr_visibility_applied,video_mode);
     rmgxr_core_timing_mark(RMGXR_CT_HOOKS);
     new_frame();
     rmgxr_core_timing_mark(RMGXR_CT_FRAME);
@@ -1460,7 +1807,16 @@ void new_vi(void)
     gs_apply_cheats(&g_cheat_ctx);
     rmgxr_core_timing_mark(RMGXR_CT_CHEATS);
 
+    /* Charge foreground work only, from the last limiter exit to this
+     * entry. Keep the CPU budget unchanged when reducing the draw rate. */
+    if (banjo_mode==-1 && banjo_pressure.start) {
+        const uint64_t now=SDL_GetPerformanceCounter();
+        if (now>banjo_pressure.start)
+            banjo_rate_sample(&banjo_pressure,(double)(now-banjo_pressure.start) *
+                              g_dev.vi.expected_refresh_rate / SDL_GetPerformanceFrequency());
+    }
     apply_speed_limiter();
+    if (banjo_mode==-1) banjo_pressure.start=SDL_GetPerformanceCounter();
     rmgxr_core_timing_mark(RMGXR_CT_LIMITER);
     main_check_inputs();
     rmgxr_core_timing_mark(RMGXR_CT_INPUT);
@@ -2011,6 +2367,8 @@ m64p_error main_run(void)
     memset(&banjo_budget,0,sizeof(banjo_budget));
     memset(&tooie_load,0,sizeof(tooie_load));
     memset(&bk_load,0,sizeof(bk_load));
+    memset(&banjo_margin,0,sizeof(banjo_margin));
+    memset(&dk64_extra_budget,0,sizeof(dk64_extra_budget));
     banjo_last_gate=-1;
     banjo_last_status=-99;
     /* XXX: select type of flashram from db */
@@ -2052,6 +2410,7 @@ m64p_error main_run(void)
 
     if (count_per_op_denom_pot > 20)
         count_per_op_denom_pot = 20;
+    banjo_rate_init(&count_per_op,&count_per_op_denom_pot);
 
     si_dma_duration = ConfigGetParamInt(g_CoreConfig, "SiDmaDuration");
     if (si_dma_duration < 0)
@@ -2375,6 +2734,8 @@ m64p_error main_run(void)
 
     reset_limiter_schedule = 1;
     g_EmulatorRunning = 1;
+    xr_visibility_session(1);
+    banjo_rate_publish(1);
     StateChanged(M64CORE_EMU_STATE, M64EMU_RUNNING);
 
     rmgxr_ct_open(&rmgxr_core_times,getenv("RMG_XR_CORE_TIMING_LOG"),SDL_GetPerformanceFrequency(),emumode,count_per_op,count_per_op_denom_pot,ROM_SETTINGS.MD5);
@@ -2382,6 +2743,9 @@ m64p_error main_run(void)
     poweron_device(&g_dev);
     pif_bootrom_hle_execute(&g_dev.r4300);
     run_device(&g_dev);
+    xr_visibility_session(0);
+    banjo_rate_publish(0);
+    banjo_rate.game=banjo_rate.owns_wait=0;
     rmgxr_core_timing_active=0;rmgxr_ct_close(&rmgxr_core_times);
 
     /* now begin to shut down */

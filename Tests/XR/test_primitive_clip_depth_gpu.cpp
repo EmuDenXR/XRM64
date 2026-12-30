@@ -28,6 +28,46 @@ int main(int argc,char**argv){
   for(unsigned v=0;v<6;++v)for(unsigned row=0;row<4;++row){double expected=0,oldExpected=0;for(unsigned k=0;k<4;++k){expected+=matrix[k*4+row]*(k==2?coefficients[0]*vertices[v*4+3]+coefficients[1]:vertices[v*4+k]);oldExpected+=matrix[k*4+row]*vertices[v*4+k];}assert(std::abs(fixed[v*4+row]-expected)<1e-4);assert(desktop[v*4+row]==vertices[v*4+row]);assert(std::abs(modified[v*4+row]-oldExpected)<1e-4);reproduced|=std::abs(fixed[v*4+row]-old[v*4+row])>.1f;++checks;}
  }
  assert(reproduced);assert(g->glGetError()==GL_NO_ERROR);
+ // Tooie uses the triangle depth slot as a constant for finite skies.
+ // The finite transform should ignore noisy clip Z, leaving source draws unchanged.
+ const std::string skyInput=R"GLSL(#version 330 core
+layout(location=0)in vec4 aPosition;
+uniform vec4 aModify;
+out vec4 vShadeColor;
+noperspective out vec4 vShadeColorNoperspective;
+void main(){
+ gl_Position=aPosition;
+ vShadeColor=vec4(0,.945,gl_VertexID==2?.5:0.,1.);
+ vShadeColorNoperspective=vShadeColor;
+}
+)GLSL";
+ const auto skySource=rmgxr::DirectProjectionVertex(skyInput);
+ QOpenGLShaderProgram dome;
+ assert(dome.addShaderFromSourceCode(QOpenGLShader::Vertex,skySource.c_str()));
+ assert(dome.addShaderFromSourceCode(QOpenGLShader::Fragment,"#version 330 core\nout vec4 color; void main(){color=vec4(1);}"));
+ const char* outputs[]={"gl_Position","vShadeColor"};
+ g->glTransformFeedbackVaryings(dome.programId(),2,outputs,GL_INTERLEAVED_ATTRIBS);
+ assert(dome.link()&&dome.bind());
+ const float points[]={0,-3000,1500,100,10845,-3000,1501,100,10845,-3000,1502,100};
+ g->glBufferData(GL_ARRAY_BUFFER,sizeof(points),points,GL_STATIC_DRAW);
+ rmgxr::camera::Matrix id{};id[0]=id[5]=id[10]=id[15]=1;
+ g->glUniform4fv(dome.uniformLocation("uRMGXRNativeClipFromGameClip"),4,id.data());
+ for(int mode:{1,0}){
+  dome.setUniformValue("uRMGXRNativeCameraEnabled",int(mode!=0));
+  dome.setUniformValue("uRMGXRDirectProjectionEnabled",int(mode!=0));
+  dome.setUniformValue("uRMGXRPrimitiveClipDepth",0.f,1.f,float(mode));
+  g->glEnable(GL_RASTERIZER_DISCARD);g->glBeginTransformFeedback(GL_POINTS);
+  g->glDrawArrays(GL_POINTS,0,3);g->glEndTransformFeedback();g->glDisable(GL_RASTERIZER_DISCARD);
+  const auto* data=static_cast<const float*>(g->glMapBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER,0,sizeof(vertices),GL_MAP_READ_BIT));
+  assert(data);
+  for(int i=0;i<3;++i){
+   assert(data[i*8+2]==(mode?1.f:points[i*4+2]));
+   assert(data[i*8+3]==points[i*4+3]);
+  }
+  assert(data[5]>.94f&&data[13]>.94f&&data[23]==1);
+  assert(g->glUnmapBuffer(GL_TRANSFORM_FEEDBACK_BUFFER));
+ }
+ assert(g->glGetError()==GL_NO_ERROR);
  // RDP rectangles retain their independent shader path and have no triangle-only correction.
  auto rectangle=rmgxr::DirectProjectionVertex("#version 330 core\nlayout(location=0)in vec4 aRectPosition;void main(){gl_Position=aRectPosition;}");assert(rectangle.find("uRMGXRPrimitiveClipDepth")==std::string::npos);QOpenGLShaderProgram rect;assert(rect.addShaderFromSourceCode(QOpenGLShader::Vertex,rectangle.c_str()));
  std::cout<<"Primitive clip-depth GPU PASS: "<<checks<<" captured vertex components across two eyes/three yaws; old geometry error reproduced; desktop, modified Z and disabled correction preserved; finite/projection/affine guards and rect shader PASS\n";

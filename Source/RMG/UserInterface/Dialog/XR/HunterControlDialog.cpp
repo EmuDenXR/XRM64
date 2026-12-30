@@ -565,38 +565,34 @@ void HunterControlDialog::refreshFromPlugin()
     }
     if(pendingPreview>=0&&unsigned(pendingPreview)==state.hunterEnabled)pendingPreview=-1;
     const bool previewWanted=pendingPreview>=0?pendingPreview!=0:state.hunterEnabled!=0;
+    // With keyboard tracking off, a spin box can have uncommitted text
+    // even when its value still equals the current rule. Polling must not
+    // setValue() or temporarily disable an editor on the same target.
+    const bool targetChanged = state.sessionActive != lastState.sessionActive ||
+        state.selectedKey != lastState.selectedKey || state.scope != lastState.scope ||
+        std::strcmp(state.profilePath,lastState.profilePath)!=0 ||
+        std::strcmp(state.gameName,lastState.gameName)!=0;
     lastState=state;
     setConnectionStatus(tr("Shader Hunter connected — %1").arg(QString::fromUtf8(state.gameName)));
 
     updatingUi = true;
     {
         const QSignalBlocker b1(enableCheckBox), b3(isolateCheckBox);
-        const QSignalBlocker b4(filterComboBox), b5(scopeComboBox), b6(renderModeComboBox);
-        const QSignalBlocker b7(distanceSpinBox), b8(scaleSpinBox), b9(offsetXSpinBox);
-        const QSignalBlocker b10(offsetYSpinBox), b11(opacitySpinBox);
+        const QSignalBlocker b4(filterComboBox), b5(scopeComboBox), b6(opacitySpinBox);
         enableCheckBox->setChecked(previewWanted);
         isolateCheckBox->setChecked(state.isolateEnabled != 0);
         const int filterIndex = filterComboBox->findData(state.filter);
         if (filterIndex >= 0) filterComboBox->setCurrentIndex(filterIndex);
         const int scopeIndex = scopeComboBox->findData(state.scope);
         if (scopeIndex >= 0) scopeComboBox->setCurrentIndex(scopeIndex);
-        const int modeIndex = renderModeComboBox->findData(state.selectedRenderMode);
-        if (modeIndex >= 0) renderModeComboBox->setCurrentIndex(modeIndex);
-        {const QSignalBlocker a(depthSlider),b(sizeSlider);depthSlider->setValue(std::lround(state.distance*100));sizeSlider->setValue(std::lround(state.scale*100));}
-        distanceSpinBox->setValue(state.distance);
-        scaleSpinBox->setValue(state.scale);
-
         opacitySpinBox->setValue(state.opacity);
     }
-    VRNumericControls::SyncReset(sizeSlider);VRNumericControls::SyncReset(depthSlider);
-    profileCheckBox->setChecked(state.profileEnabled!=0);
     updatingUi = false;
     profileEditor->session(QString::fromUtf8(state.gameName),QString::fromUtf8(state.profilePath),state.sessionActive!=0,state.profileRevision,state.profileDirty!=0);profileEditor->setPreview(previewWanted);
     if(tabs->currentIndex()==0)profileEditor->followRunningGame();
 
     const bool active = state.sessionActive != 0;
     profileStatusLabel->setText(tr("Game profile: %1 · %2 rules%3. %4").arg(state.profileEnabled?tr("on"):tr("off")).arg(state.profileRuleCount).arg(state.profileDirty?tr(" · unsaved changes"):QString()).arg(QString::fromUtf8(state.profileMessage)));
-    profileCheckBox->setEnabled(active);
     captureTraceButton->setEnabled(active);
     const bool selected = active && state.selectedKey != 0;
     enableCheckBox->setEnabled(active);
@@ -613,15 +609,7 @@ void HunterControlDialog::refreshFromPlugin()
     nextButton->setEnabled(active && state.hunterEnabled != 0 && state.candidateCount > 0);
     refreshButton->setEnabled(active);
     tableWidget->setEnabled(active);
-    renderModeComboBox->setEnabled(selected && state.hunterEnabled != 0);
-    const bool tuning=selected&&state.hunterEnabled&&state.selectedRenderMode>=8&&state.selectedRenderMode<=10;
-    distanceSpinBox->setEnabled(tuning);scaleSpinBox->setEnabled(tuning);sizeSlider->setEnabled(tuning);depthSlider->setEnabled(tuning);
-    offsetXSpinBox->setEnabled(false);
-    offsetYSpinBox->setEnabled(false);
     opacitySpinBox->setEnabled(false);
-    resetOverrideButton->setEnabled(selected && state.selectedOverridePresent != 0);
-    saveProfileButton->setEnabled(active && state.profileDirty != 0);
-    reloadProfileButton->setEnabled(active);
 
     sessionLabel->setText(active
         ? tr("Frame %1 — %2 active %3 keys in the last 120 frames%4")
@@ -655,6 +643,7 @@ void HunterControlDialog::refreshFromPlugin()
     }
 
     rebuildTable(state);
+    syncDocumentControls(targetChanged);
 }
 
 void HunterControlDialog::rebuildTable(const RMGXRHunterState& state)
@@ -720,19 +709,31 @@ void HunterControlDialog::rebuildTable(const RMGXRHunterState& state)
     lastSelectedKey = state.selectedKey;
     const QString label=selectedRow>=0?tableWidget->item(selectedRow,3)->text()+tr(" group"):tr("Draw group");
     profileEditor->selection(state.scope,state.sessionActive?state.selectedKey:0,label);
-    filterTable();syncDocumentControls();
+    filterTable();
 }
 
-void HunterControlDialog::syncDocumentControls(){
+void HunterControlDialog::syncDocumentControls(bool syncPlacement){
     if(!profileEditor||!renderModeComboBox||!sizeSlider)return;
     rmgxr::hunter_profile::Rule r;const bool same=profileEditor->editingActiveGame();const bool selected=lastState.sessionActive&&lastState.selectedKey&&same;
     const bool wasUpdating=updatingUi;updatingUi=true;
     if(profileEditor->currentRule(r)){
-        const QSignalBlocker a(renderModeComboBox),b(sizeSlider),c(depthSlider),d(scaleSpinBox),e(distanceSpinBox),f(profileCheckBox);
-        const int mode=renderModeComboBox->findData(r.mode);if(mode>=0)renderModeComboBox->setCurrentIndex(mode);
-        sizeSlider->setValue(std::lround(r.scale*100));depthSlider->setValue(std::lround(r.distance*100));scaleSpinBox->setValue(r.scale);distanceSpinBox->setValue(r.distance);profileCheckBox->setChecked(profileEditor->automaticEnabled());
-        offsetXSlider->setValue(std::lround(r.offsetX*100));
-        offsetYSlider->setValue(std::lround(r.offsetY*100));
+        // The shared draft owns placement in both tabs. Only an actual
+        // selection or document change should overwrite the numeric fields.
+        const QSignalBlocker modeBlock(renderModeComboBox), profileBlock(profileCheckBox);
+        const int mode=renderModeComboBox->findData(r.mode);
+        if(mode>=0)renderModeComboBox->setCurrentIndex(mode);
+        profileCheckBox->setChecked(profileEditor->automaticEnabled());
+        if(syncPlacement){
+            auto setNumber=[](QSlider* slider,QDoubleSpinBox* editor,float number){
+                const QSignalBlocker blocked(slider);
+                slider->setValue(std::lround(number*100));
+                VRNumericControls::Value(editor,number);
+            };
+            setNumber(sizeSlider,scaleSpinBox,r.scale);
+            setNumber(depthSlider,distanceSpinBox,r.distance);
+            setNumber(offsetXSlider,offsetXSpinBox,r.offsetX);
+            setNumber(offsetYSlider,offsetYSpinBox,r.offsetY);
+        }
         profileStatusLabel->setText(tr("Automatic: %1  -  %2").arg(profileEditor->automaticEnabled()?tr("ON"):tr("OFF")).arg(profileEditor->hasUnsavedEdits()?tr("Unsaved changes"):tr("Saved")));
         if(r.enabled)routingStatusLabel->setText(r.mode==6?tr("Hide / Skip: enabled when Preview or the game profile is on."):r.mode>=8&&r.mode<=10?tr("Manual class: %1. Placement changes preview on the next game frame. Broad Shader group rules can include background artwork.").arg(renderModeName(r.mode)):tr("Normal automatic rendering for this group."));
         if(!r.enabled)routingStatusLabel->setText(tr("This saved rule is disabled. Enable its On checkbox in Game profiles before applying it."));

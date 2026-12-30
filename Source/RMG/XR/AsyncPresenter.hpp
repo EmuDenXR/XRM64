@@ -3,6 +3,11 @@
 #include "AsyncWglContext.hpp"
 #include "XRFrameExchange.hpp"
 #include "XRClockReport.hpp"
+#include "MotionCadence.hpp"
+#include "MotionGPU.hpp"
+#include "MotionProjection.hpp"
+#include "../../RMG-Core/VRFixes.hpp"
+#include <cstdlib>
 #include <atomic>
 #include <condition_variable>
 #include <thread>
@@ -10,7 +15,9 @@
 namespace rmgxr::async_xr {
 
 struct Layers {
-    bool world=false,hud=false,panel=false;
+    bool world=false,hud=false,panel=false,reusePanel=false;
+    bool interpolate=false;
+    int motionRequest=-2;
     XrSpace space=XR_NULL_HANDLE;
     std::array<XrCompositionLayerProjectionView,2> eyes{};
     XrCompositionLayerQuad ui{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -46,6 +53,7 @@ private:
     struct Slot {
         GLuint texture[2]{};
         GLsync ready=nullptr,consumed=nullptr;
+        double timestamp=0;
     };
     struct Plane {
         Destination dest[2]{};
@@ -121,6 +129,9 @@ private:
         // Isolate errors left by a runtime call in this same GL context.
         for(unsigned i=0;i<8 && error()!=GL_NO_ERROR;++i){}
         Order(slot.ready);
+        // A live mode switch can re-read an already consumed mailbox slot.
+        // This context's next fence also covers its previous reads.
+        Discard(slot.consumed);
         bool ok=true;
         const auto views=Views(p);
         for(unsigned eye=0;eye<views&&ok;++eye)
@@ -133,6 +144,105 @@ private:
         if(!slot.consumed){finish();Fail(14);return false;}
         if(ok)plane.displayed=ref.serial;
         return ok;
+    }
+    using EyeViews=std::array<XrCompositionLayerProjectionView,2>;
+    MotionCadence cadence;
+    MotionGPU motion;
+    MotionGPU::EyeRotations rotations{};
+    bool motionCompatible=false,historyReady=false,pairReady=false;
+    EyeViews prior{},current{},shown{};
+    int rate=0,requestedRate=0;
+    bool generated=false;
+    static float Dot(const XrQuaternionf& a,const XrQuaternionf& b){
+        return a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w;
+    }
+    static bool SameProjection(const EyeViews& a,const EyeViews& b){
+        for(int i=0;i<2;++i)
+            if(std::memcmp(&a[i].fov,&b[i].fov,sizeof(XrFovf)))return false;
+        return true;
+    }
+    static bool Compatible(const EyeViews& a,const EyeViews& b){
+        for(int i=0;i<2;++i){
+            const auto& p=a[i].pose.position;const auto& q=b[i].pose.position;
+            const float dx=p.x-q.x,dy=p.y-q.y,dz=p.z-q.z;
+            // Rotation is compensated in ray space. Translation still
+            // lacks per-pixel depth. Limit the warp to 2 degrees / 2 cm.
+            if(!(dx*dx+dy*dy+dz*dz<.0004f) ||
+               !(std::abs(Dot(a[i].pose.orientation,b[i].pose.orientation))>.9998477f))return false;
+        }
+        return true;
+    }
+    bool PresentWorld(const Mailbox::Snapshot& snap,double period,double now,
+                      XrCompositionLayerProjection& world,bool& fresh,bool& held){
+        const auto& ref=snap.ref[World];
+        auto& plane=planes[World];
+        auto original=[&](){
+            historyReady=pairReady=false;
+            shown=snap.layers.eyes;
+            fresh=ref.serial!=plane.displayed;
+            held=!fresh;
+            return UploadPlane(World,ref);
+        };
+        if(!rate||!snap.layers.interpolate||ref.slot<0){
+            cadence.Reset();return original();
+        }
+        auto& slot=plane.buffer[ref.slot];
+        const bool changed=cadence.New(ref.serial);
+        if(changed){prior=current;current=snap.layers.eyes;}
+        auto action=cadence.Tick(rate,period,now,ref.serial,slot.timestamp,
+                                 !changed || SameProjection(prior,current));
+        // At native rate, present straight from the producer. Avoid two
+        // full-size history copies and keep observing the source clock.
+        if(!cadence.NeedsHistory())return original();
+        if(changed){
+            for(int i=0;i<8 && error()!=GL_NO_ERROR;++i){}
+            const auto& d=plane.dest[0];
+            if(d.width!=plane.dest[1].width||d.height!=plane.dest[1].height||
+               !motion.Init(format,d.width,d.height)){
+                motion.Clear();rate=0;return original();
+            }
+            Order(slot.ready);
+            if(!motion.Capture(slot.texture,copyImage)){
+                finish();motion.Clear();rate=0;return original();
+            }
+            // Capture was the last read of the producer's slot. History
+            // textures are worker-owned and never read by the producer.
+            Discard(slot.consumed);
+            slot.consumed=fence(GL_SYNC_GPU_COMMANDS_COMPLETE,0);flush();
+            if(!slot.consumed){finish();Fail(14);return false;}
+            pairReady=historyReady;
+            historyReady=true;
+            motionCompatible=pairReady && Compatible(prior,current);
+            for(int i=0;i<2 && motionCompatible;++i)
+                motionCompatible=MotionRotation(prior[i].pose,current[i].pose,current[i].fov,rotations[i]);
+        }
+        // Re-seed after a bypass. Never read the pre-bypass eye images.
+        if(!pairReady)action=MotionCadence::Action::Source;
+        fresh=changed;
+        const float t=action==MotionCadence::Action::Generated ? cadence.Fraction(motionCompatible) : 1.f;
+        auto source=t==1 ? ref.serial : t==0 ? ref.serial-1 : 0;
+        if(action==MotionCadence::Action::Hold || (source && source==plane.displayed)){
+            world.views=shown.data();held=true;return true;
+        }
+        const GLuint* pair=motion.Latest();
+        shown=current;
+        if(action==MotionCadence::Action::Generated){
+            pair=motion.Render(t,&rotations);
+            if(pair){
+                // MotionResolve always samples one real image, even on a
+                // rejected fit. Submit that camera pose for timewarp. A
+                // fractional pose makes unchanged fallback pixels oscillate.
+                if(t<.5f)for(int i=0;i<2;++i)shown[i].pose=prior[i].pose;
+                generated=t>0 && t<1;
+            }else{
+                pair=motion.Latest();rate=0;
+                source=ref.serial;
+            }
+        }
+        world.views=shown.data();
+        if(!Upload(plane.dest[0],pair[0],nullptr)||!Upload(plane.dest[1],pair[1],nullptr))return false;
+        plane.displayed=source;
+        return true;
     }
     void Loop(){
         if(!context.Bind()){Fail(1);return;}
@@ -152,17 +262,28 @@ private:
             started.notify_all();
             const auto snapshot=box.Take();
             const auto& layer=snapshot.layers;
+            // Only the presenting context may retire GL resources. Re-seed
+            // with the current source on a live change (including Cancel).
+            if(RMGVRFixes::DeveloperInterpolation && layer.motionRequest!=-2 && layer.motionRequest!=requestedRate){
+                rate=requestedRate=layer.motionRequest;
+                cadence.Reset();
+                prior={};current={};shown={};
+                if(!rate){
+                    motion.Clear();
+                    planes[World].displayed=0;
+                }
+            }
             XrCompositionLayerProjection world{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
             world.space=layer.space;world.views=layer.eyes.data();world.viewCount=2;
             const XrCompositionLayerBaseHeader* list[3]{};
             unsigned n=0;
             bool fresh=false,held=false,hud=false;
+            generated=false;
+            if(!layer.world||!state.shouldRender)cadence.Reset();
             if(state.shouldRender&&!stopping.load()){
                 if(layer.world){
-                    const bool changed=snapshot.ref[World].serial!=planes[World].displayed;
-                    if(UploadPlane(World,snapshot.ref[World])){
+                    if(PresentWorld(snapshot,double(state.predictedDisplayPeriod)/1e6,t1,world,fresh,held)){
                         list[n++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&world);
-                        fresh=changed;held=!changed;
                     }
                 }
                 if(layer.hud&&!failure.load()&&UploadPlane(Hud,snapshot.ref[Hud])){
@@ -182,10 +303,11 @@ private:
             const auto t2=ClockReport::Now();
             if(!Check(xrEndFrame(session,&end)))break;
             clock.Submit(double(state.predictedDisplayPeriod)/1e6,t1-t0,
-                         ClockReport::Now()-t2,t2-t1,fresh,held,!n,hud);
+                         ClockReport::Now()-t2,t2-t1,fresh,held,!n,hud,generated,rate);
             if(failure.load())break;
         }
         finish();
+        motion.Clear();
         context.Unbind();
     }
 public:
@@ -195,6 +317,7 @@ public:
             fn=reinterpret_cast<std::remove_reference_t<decltype(fn)>>(gl->getProcAddress(name));
             return fn!=nullptr;
         };
+        motion.Load(resolve);
         return resolve(copyImage,"glCopyImageSubData") && resolve(fence,"glFenceSync")
             && resolve(waitSync,"glWaitSync") && resolve(deleteSync,"glDeleteSync")
             && resolve(flush,"glFlush") && resolve(finish,"glFinish")
@@ -205,7 +328,7 @@ public:
     }
     // Owner only. Allocate lazily, reattach an application texture to the
     // normal draw FBO. The GPU waits for old reads, never the emulator CPU.
-    GLuint Target(QOpenGLExtraFunctions* gl,int p,unsigned eye=0){
+    GLuint Target(QOpenGLExtraFunctions* gl,int p,unsigned eye=0,unsigned* index=nullptr){
         auto& plane=planes[p];
         if(plane.writing<0){
             plane.writing=box.Free(p);
@@ -229,10 +352,13 @@ public:
             gl->glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
             gl->glBindTexture(GL_TEXTURE_2D,saved);
         }
+        // Expose the slot only after ordering any outstanding reader.
+        // A cached FBO never bypasses mailbox ownership or the reuse fence.
+        if(index)*index=unsigned(plane.writing);
         return tex;
     }
     bool Publish(const Layers& layers,bool world,bool hud){
-        const bool commit[]={world,hud,layers.panel};
+        const bool commit[]={world,hud,layers.panel&&!layers.reusePanel};
         std::array<int,Mailbox::Planes> updates{-1,-1,-1};
         for(int p=0;p<Mailbox::Planes;++p){
             auto& plane=planes[p];
@@ -240,12 +366,13 @@ public:
                 if(plane.writing<0){Fail(23);return false;}
                 updates[p]=plane.writing;
                 auto& s=plane.buffer[plane.writing];
+                if(p==World)s.timestamp=ClockReport::Now();
                 s.ready=fence(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
                 if(!s.ready){Fail(24);return false;}
             }
             plane.writing=-1;
         }
-        if(world||hud||layers.panel)flush();
+        if(world||hud||commit[Panel])flush();
         const bool dropped=box.Publish(layers,updates);
         if(world)clock.Produce(dropped);
         return !failure.load();
@@ -255,6 +382,10 @@ public:
         if(worker.joinable()||failure.load())return false;
         session=target;blend=mode;format=color;
         stopping=false;failure=0;timing={XR_TYPE_FRAME_STATE};
+        // Only the current supported session can request generated frames.
+        // Do not inherit an environment override from an older dev launcher.
+        rate=requestedRate=0;
+        cadence.Reset();current={};shown={};
         box.Reset();
         for(auto& p:planes){p.displayed=0;p.writing=-1;}
         try{worker=std::thread([this]{Loop();});}catch(...){Fail(2);return false;}

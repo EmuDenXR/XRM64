@@ -181,6 +181,23 @@ static int BeginDirectThunk(void* user, RMGXRDirectEyeFrame* frame) {
     return static_cast<Impl*>(user)->BeginDirectFrame(frame) ? 1 : 0;
 }
 
+// Cache attachments only. The caller still acquires the image or the
+// producer slot on every fresh frame, and clears its pixels as usual.
+template<class Attach>
+GLuint SelectDirectTarget(::rmgxr::eye_target::Cache& cache,GLuint& fallback,unsigned index,
+                          const ::rmgxr::eye_target::ImageKey& key,Attach attach){
+    auto destroy=[&](GLuint fbo){gl->glDeleteFramebuffers(1,&fbo);};
+    const auto cached=cache.Get(index,key,[&](const auto&){
+        GLuint fbo=0;gl->glGenFramebuffers(1,&fbo);
+        if(fbo && attach(fbo))return fbo;
+        if(fbo)destroy(fbo);
+        return GLuint(0);
+    },destroy);
+    if(cached)return cached;
+    if(!fallback)gl->glGenFramebuffers(1,&fallback);
+    return fallback && attach(fallback) ? fallback : 0;
+}
+
 bool InstallDirectBridge() {
     directCadence.Reset();
     directCadenceEnabled=NativeCameraRequested()&&!standaloneSbs;
@@ -189,10 +206,13 @@ bool InstallDirectBridge() {
 #ifdef RMG_XR_ASYNC_PRESENTER
     if(xrPresenter.Enabled()){
         directCadenceEnabled=false;
-        directUsesEyeFboCache=false;
+        // The producer owns a fixed set of immutable mailbox textures.
+        // Each slot can keep its FBO until this session is torn down.
+        static_assert(::rmgxr::async_xr::Presenter::Mailbox::Count<=::rmgxr::eye_target::Cache::Capacity);
+        directUsesEyeFboCache=!cacheEye || cacheEye[0]!='0';
     }
 #endif
-    if(directUsesEyeFboCache)LogInfo("XRM64 eye target cache: per-runtime-image FBO reuse, conservative fallback");
+    if(directUsesEyeFboCache)LogInfo("XRM64 eye target cache: per-image FBO reuse, conservative fallback");
     const char*idle=std::getenv("RMG_XR_COALESCE_IDLE");
     directIdleEnabled=directCadenceEnabled&&(!idle||idle[0]!='0');
     directLastSubmitMs=0;
@@ -442,13 +462,22 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
             gl->glDrawBuffers(1,&attachment);
             return gl->glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
         };
-        auto deleteEyeTarget=[&](std::uint32_t name){const GLuint id=name;gl->glDeleteFramebuffers(1,&id);};
+        auto selectEye=[&](unsigned eye,unsigned index,GLuint color){
+            directColorImages[eye]=color;
+            const auto depth=directDepth[eye];
+            if(!color)return false;
+            if(!directUsesEyeFboCache)return attachAndCheck(directFbo[eye],color,depth);
+            const ::rmgxr::eye_target::ImageKey key{color,depth,swapchainWidth,swapchainHeight};
+            directFbo[eye]=SelectDirectTarget(directEyeTargetCache[eye],directFallbackFbo[eye],
+                index,key,[&](GLuint fbo){return attachAndCheck(fbo,color,depth);});
+            return directFbo[eye]!=0;
+        };
         for (unsigned eye = 0; complete && eye < 2; ++eye) {
 #ifdef RMG_XR_ASYNC_PRESENTER
             if(xrPresenter.Enabled()){
-                const auto color=xrPresenter.Target(gl,::rmgxr::async_xr::Presenter::World,eye);
-                directColorImages[eye]=color;
-                complete=color&&attachAndCheck(directFbo[eye],color,directDepth[eye]);
+                unsigned slot=0;
+                const auto color=xrPresenter.Target(gl,::rmgxr::async_xr::Presenter::World,eye,&slot);
+                complete=selectEye(eye,slot,color);
                 directOwnership[eye]=complete?2:0;
                 continue;
             }
@@ -468,28 +497,7 @@ bool BeginDirectFrame(RMGXRDirectEyeFrame* out) {
             if(ObserveCadence())directCadence.Images(rmgxr::cadence::Recorder::Now()-imageStart);
             directOwnership[eye] = 2;
             if (index >= swapchainImages[eye].size()) { complete = false; break; }
-            const GLuint color=directColorImages[eye]=swapchainImages[eye][index].image;
-            const GLuint depth=directDepth[eye];
-            if(!directUsesEyeFboCache){
-                complete=attachAndCheck(directFbo[eye],color,depth);
-                continue;
-            }
-            // Only accessed after this eye's acquire and successful wait.
-            const ::rmgxr::eye_target::ImageKey key{color,depth,swapchainWidth,swapchainHeight};
-            const GLuint cached=directEyeTargetCache[eye].Get(index,key,[&](const auto& descriptor){
-                GLuint fbo=0;gl->glGenFramebuffers(1,&fbo);
-                if(attachAndCheck(fbo,descriptor.color,descriptor.depth))return fbo;
-                if(fbo)deleteEyeTarget(fbo);
-                return GLuint(0);
-            },deleteEyeTarget);
-            if(cached){
-                directFbo[eye]=cached;
-            }else{
-                auto& fallback=directFallbackFbo[eye];
-                if(!fallback)gl->glGenFramebuffers(1,&fallback);
-                directFbo[eye]=fallback;
-                complete=attachAndCheck(fallback,color,depth);
-            }
+            complete=selectEye(eye,index,swapchainImages[eye][index].image);
         }
         if(restoreRb)gl->glBindRenderbuffer(GL_RENDERBUFFER,savedRb);
         if(restoreDraw)gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER,savedFbo);
@@ -632,7 +640,29 @@ bool EndDirectFrame(bool allowLayer) {
     const bool showHud=hudValid&&PlaceDirectHud(hud);
     if(showHud)layers[layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hud);
     XrCompositionLayerQuad resizeQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    const bool showPanel=allowLayer&&!directFatal&&directState.shouldRender&&PrepareQuestResizePanel(resizeQuad,layerCount);
+#ifdef RMG_XR_ASYNC_PRESENTER
+    const int overlayLevel=std::max(0,GetLivePerformanceOverlay());
+    const bool performanceTab=quickMenu.Active() && quickMenu.Page()==::XR::quest::QuickMenu::Performance;
+    bool reusePanel=false,updateMeter=false;
+    const bool measure=(overlayLevel || performanceTab) && readFrames && allowLayer && !directFatal &&
+        directState.shouldRender && sessionState==XR_SESSION_STATE_FOCUSED;
+    if(measure){
+        rmgxr_frame_stats sample{};
+        readFrames(&sample);
+        auto& clock=xrPresenter.clock;
+        updateMeter=frameMeter.Tick(clock.Now(),sample,valid&&fresh&&!backdrop&&!directMenuActive,
+            clock.visibleFrames.load(std::memory_order_relaxed),clock.generatedFrames.load(std::memory_order_relaxed));
+        if(updateMeter)uploadedLevel=0;
+    }else if((!overlayLevel && !performanceTab) || sessionState!=XR_SESSION_STATE_FOCUSED){
+        if(frameMeter.last>=0){frameMeter={};uploadedLevel=0;}
+    }
+#endif
+    bool showPanel=allowLayer&&!directFatal&&directState.shouldRender&&PrepareQuestResizePanel(resizeQuad,layerCount);
+#ifdef RMG_XR_ASYNC_PRESENTER
+    const bool editing=showPanel && !performanceTab;
+    if(measure && overlayLevel && !showPanel)
+        showPanel=PreparePerformancePanel(resizeQuad,layerCount,overlayLevel,updateMeter,reusePanel);
+#endif
     if(showPanel)layers[layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&resizeQuad);
 #ifdef RMG_XR_ASYNC_PRESENTER
     if(xrPresenter.Enabled()){
@@ -640,8 +670,13 @@ bool EndDirectFrame(bool allowLayer) {
         if(!allowLayer||directFatal)return !directFatal;
         ::rmgxr::async_xr::Layers frame;
         frame.world=valid;frame.space=layer.space;frame.eyes=pv;
+        if constexpr (RMGVRFixes::DeveloperInterpolation) {
+            frame.motionRequest=CoreLiveInterpolationFPS();
+            frame.interpolate=frame.motionRequest!=-2&&valid&&directNativeFrame&&NativeCameraRequested()&&!directStereoWindow&&
+                              !directMenuActive&&!directMrMode&&!backdrop&&!editing;
+        }
         frame.hud=showHud;frame.ui=hud;
-        frame.panel=showPanel;frame.editor=resizeQuad;
+        frame.panel=showPanel;frame.reusePanel=reusePanel;frame.editor=resizeQuad;
         if(!xrPresenter.Publish(frame,fresh,hudFresh)){
             LogError("XR exchange failed, code="+std::to_string(xrPresenter.Failure()));
             directFatal=true;return false;
@@ -800,6 +835,7 @@ void DestroyDirectBridge() {
 #ifdef RMG_XR_ASYNC_PRESENTER
     const auto sample=xrPresenter.clock.Sample(xrPresenter.Enabled(),int(directMrMode),true);
     if(!sample.empty())LogInfo(sample);
+    frameMeter={};uploadedLevel=0;
     xrPresenter.Clear(gl);
 #endif
     if(directCadenceEnabled&&directCadence.Pending())LogInfo(directCadence.Report());

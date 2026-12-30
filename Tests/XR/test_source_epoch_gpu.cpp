@@ -73,6 +73,7 @@ void getEyeClearState(GLenum name, GLint* value) {
 #include "RMGXRMixedReality.h"
 unsigned gMixedRealityMode=0;bool gMixedRealityHideBackdrop=true;
 std::uint32_t gMixedRealityKeyRgb=rmgxr::mixed_reality::DefaultKeyRgb;
+inline unsigned LayeredClearTarget(){return 0;}
 #include "NativeEyeClear.inl"
 #undef glGetIntegerv
 #undef glGetFloatv

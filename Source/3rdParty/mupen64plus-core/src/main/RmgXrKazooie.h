@@ -4,6 +4,17 @@
 
 #define RMGXR_KAZOOIE_US_MD5 "B29599651A13F681C9923D69354BF4A3"
 
+/* The Rare logo and the band both stage props outside the original camera.
+ * Match the loaded map, including fades and repeats, never an elapsed timer
+ * or a pending map request. Recordings and live play use other maps. */
+enum { BK_OPENING_SONG=0x1e, BK_RARE_LOGO=0x1f };
+static unsigned rmgxr_bk_opening_map(const uint32_t *ram,size_t bytes)
+{
+    if (!ram || bytes<0x3835d8U) return 0;
+    const unsigned map=ram[0x3835d4U/4U];
+    return map==BK_OPENING_SONG || map==BK_RARE_LOGO ? map : 0;
+}
+
 /* Native draws of props in already traversed cubes. The 16 callers of
  * 8024D9B0 are all in the two prop render traversals. Keep their sorting,
  * the special cube and a bounded center distance. The 4,000-unit test
@@ -117,7 +128,7 @@ static const rmgxr_cull_profile bk_static_sprites = {
     0x80344138U,0x2ecU/4U,0x5f3559a9U,bk_static_sprite_words,9
 };
 
-/* Three bounded tiers use the same verified guest windows. Adjust
+/* Bounded tiers use the same verified guest windows. Adjust
  * spatial bins, cell padding, and per-model limits together. Never
  * change actor updates or the gameplay collision query. */
 static const rmgxr_cull_profile *const bk_draw_windows[]={
@@ -125,9 +136,9 @@ static const rmgxr_cull_profile *const bk_draw_windows[]={
 };
 static void bk_tier_words(const rmgxr_cull_profile *base,rmgxr_cull_patch *p,int mode)
 {
-    int light=mode==3;
+    int light=mode==3 || mode==5;
     memcpy(p,base->patches,sizeof(*p)*base->patch_count);
-    if (mode!=2 && !light) return;
+    if (mode!=2 && mode!=4 && !light) return;
     switch(base->window_address){
         case 0x8024d9b0U:
             /* 11585 or 5793 units. 1000 + 2 * (3596 or 1204). */
@@ -137,13 +148,17 @@ static void bk_tier_words(const rmgxr_cull_profile *base,rmgxr_cull_patch *p,int
             p[5].replacement=light?0x25cff1f4U:0x25cffb4cU;
             break;
         case 0x80339464U:
-            p[0].replacement=light?0x3c194630U:0x3c194590U;
+            p[0].replacement=light?0x3c194630U:mode==4?0x3c194598U:0x3c194590U;
             p[4].replacement=light?0x3c014590U:0x3c0144c8U;
+            /* Keep the traversal grid unchanged. A wider frustum margin
+             * for already visited models costs less than another cube ring. */
+            if (mode==5) p[4].replacement=0x3c0145a0U; /* 5120 */
+            if (mode==4) p[4].replacement=0x3c0144e0U; /* 1792 */
             break;
         case 0x8030a2d0U:case 0x8032d190U:
-            p[0].replacement=light?0x3c014630U:0x3c014590U;
+            p[0].replacement=light?0x3c014630U:mode==4?0x3c014598U:0x3c014590U;
             break;
-        case 0x80344138U:p[6].replacement=light?0x3c0a4630U:0x3c0a4590U;break;
+        case 0x80344138U:p[6].replacement=light?0x3c0a4630U:mode==4?0x3c0a4598U:0x3c0a4590U;break;
         case 0x80302d1cU:
             p[9].replacement=light?0x2458fff4U:0x2458fffaU;
             p[10].replacement=light?0x29e1000dU:0x29e10007U;
@@ -180,7 +195,7 @@ static int bk_restore_prior(const rmgxr_cull_profile *profile,
                 const rmgxr_cull_profile *base=bk_draw_windows[j];
                 if(base->window_address!=profile->window_address || base->patch_count!=profile->patch_count)continue;
                 prev.patches=words;
-                for(tier=1;tier<=3;tier++){
+                for(tier=1;tier<=5;tier++){
                     bk_tier_words(base,words,tier);
                     if(words[i].replacement==word && banjo_window_ready(&prev,ram,bytes)==RMGXR_CULL_ACTIVE)
                         return rmgxr_cull_apply(&prev,ram,bytes,md5,0,invalidate,opaque);
@@ -245,7 +260,7 @@ static int rmgxr_kazooie_tick(uint32_t *ram,size_t bytes,const char *md5,int ena
     if(ram && bytes>=0x381fccU && ram[0x381fc8U/4]>91U*32U)enabled=0;
     for(i=0;i<sizeof(list)/sizeof(list[0]);++i){
         list[i]=bk_draw_windows[i];
-        if(enabled==2||enabled==3){
+        if(enabled>=2 && enabled<=5){
             if(list[i]->patch_count>13)return RMGXR_CULL_DESCRIPTOR_REFUSED;
             variants[i]=*list[i];
             bk_tier_words(list[i],words[i],enabled);

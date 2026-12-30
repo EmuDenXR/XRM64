@@ -55,9 +55,51 @@ template<class P> rmgxr::overlay::TriangleClassification Legacy(const P&p,bool l
     out.hudDraw=hudDraw;
     out.gradientBand=gradientBand;return out;
 }
+static void TestKazooieDialogue(){
+ namespace o=rmgxr::overlay;
+ const auto savedSP=gSP;const auto savedDP=gDP;const auto savedVI=VI;
+ const auto savedPhase=o::gSharedPhase;
+ auto*savedHeader=HEADER;
+ u32 header[]={0,0,0,0,0xa4bf9306U,0xbf0cdfd1U};
+ HEADER=reinterpret_cast<u8*>(header);
+ o::gSharedPhase={};o::gSharedPhase.world=true;
+ VI.width=gDP.colorImage.width=292;VI.height=214;
+ gDP.colorImage.address=3824896;gDP.depthImageAddress=59392;
+ gSP.geometryMode=0x80204;gSP.texture.on=1;
+ gDP.textureImage.format=0;gDP.textureImage.size=3;gDP.textureImage.width=1;
+ gDP.otherMode._u64=0x00982c3f0c184240ULL;gDP.combine.mux=0x001298043f15ffffULL;
+ gSP.viewport.vscale[0]=gSP.viewport.vtrans[0]=146;
+ gSP.viewport.vscale[1]=gSP.viewport.vtrans[1]=108;
+ // Sanitized projection and clip extents from BK conversation frame 8724.
+ const float projection[]={-.228587f,.139906f,-.492136f,-.484506f,0,1.366187f,.053084f,.052261f,
+                            -.990140f,-.032299f,.113616f,.111855f,0,0,-56.6929f,0};
+ const float combined[]={1.904951f,0,0,0,0,2.575164f,0,0,0,0,-.952043f,-.937283f,
+                         112.18318f,-133.90585f,225.8061f,278.11945f};
+ std::copy_n(projection,16,&gSP.matrix.projection[0][0]);
+ std::copy_n(combined,16,&gSP.matrix.combined[0][0]);
+ SPVertex v[6]{};graphics::Context::DrawTriangleParameters p{};
+ p.vertices=v;p.verticesCount=6;p.rmgxrRoute=1;
+ for(float width:{24.f,0.1f,216.f}){
+    for(unsigned i=0;i<6;++i){
+        v[i].x=-207.64f+(i>=2&&i<=4?width*combined[0]:0);
+        v[i].y=i>=1&&i<=3?-257.5135f:-133.9056f;
+        v[i].w=278.1194f;v[i].z=225.8061f;v[i].a=1;
+    }
+    const auto classified=o::ClassifyTriangles(p,false,[](const auto&){return false;});
+    assert(classified.role==o::TriangleRole::Hud && classified.family==o::TriangleFamily::HudTriangles);
+ }
+ auto matches=[&]{return o::KazooieDialoguePanel(p,false);};
+ p.rmgxrRoute=2;assert(!matches());p.rmgxrRoute=0;assert(matches());
+ header[4]^=1;assert(!matches());header[4]^=1;
+ v[3].w+=1;assert(!matches());v[3].w-=1;
+ gSP.matrix.combined[0][1]=.2f;assert(!matches());gSP.matrix.combined[0][1]=0;
+ gDP.otherMode.depthCompare=1;assert(!matches());gDP.otherMode.depthCompare=0;
+ assert(!o::KazooieDialoguePanel(p,true));
+ gSP=savedSP;gDP=savedDP;VI=savedVI;HEADER=savedHeader;o::gSharedPhase=savedPhase;
+}
 int main(){namespace o=rmgxr::overlay;
 
- _putenv_s("RMG_XR_SHARED_2D","1");VI.width=gDP.colorImage.width=320;VI.height=220;
+ _putenv_s("RMG_XR_SHARED_2D","1");TestKazooieDialogue();VI.width=gDP.colorImage.width=320;VI.height=220;
  gDP.colorImage.address=8106944;gDP.depthImageAddress=1552064;
  gSP.viewport.vscale[0]=gSP.viewport.vtrans[0]=160;gSP.viewport.vscale[1]=gSP.viewport.vtrans[1]=110;
  SPVertex v[9]{};graphics::Context::DrawTriangleParameters p{};p.vertices=v;p.verticesCount=9;unsigned checked=0;

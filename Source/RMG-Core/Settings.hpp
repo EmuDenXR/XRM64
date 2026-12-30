@@ -519,6 +519,11 @@ enum class SettingsID
     GUI_XR_FixDK64NoBudget,
     GUI_XR_FixBanjoVisibility,
     GUI_XR_FixBanjoNoBudget,
+    GUI_XR_GameFPS,
+    GUI_XR_InterpolationFPS,
+    GUI_XR_PerformanceOverlay,
+    GUI_XR_BKScenes,
+    GUI_XR_BTScenes,
     Invalid
 };
 

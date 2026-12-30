@@ -1,6 +1,50 @@
 // Run after polling hardware, before the direct frame samples its camera,
 // window, battle layout and mixed reality state.
 quest::QuickMenu quickMenu;
+std::string performanceGame;
+rmgxr_read_frames readFrames=nullptr;
+struct PerformanceUndo { int game=0,culling=0,interpolation=0,scenes=0,overlay=0; } performanceUndo;
+
+quest::QuickSettings MenuOptions()const{
+    auto options=SceneOptions();
+    auto& p=options.performance;
+    p={};
+    p.overlay=std::max(0,GetLivePerformanceOverlay());
+    if(!performanceGame.empty() && !CoreHasInitNetplay()){
+        if(RMGVRFixes::SupportsInterpolation(performanceGame))p.interpolation=CoreLiveInterpolationFPS();
+        if(readFrames){
+            rmgxr_frame_stats stats{};
+            readFrames(&stats);
+            p.game=stats.game_mode;
+            p.culling=stats.visibility;
+            if(p.game!=-2 && RMGVRFixes::SupportsGameFPS(performanceGame))p.scenes=CoreLiveBKScenes();
+        }
+    }
+    return options;
+}
+
+// Use the same session-scoped undo tokens as the desktop preview. Keep
+// the first token across multiple changes, and drop it only on commit.
+void PreviewPerformance(const quest::PerformanceOptions& p,bool cancel){
+    using M=quest::QuickMenu;
+    const auto row=quickMenu.Selected();
+    auto change=[&](M::Row item,auto send,int value,int& undo){
+        if(cancel){
+            if(undo)send(performanceGame,value,undo);
+            undo=0;
+        }else if(row==item){
+            const int token=send(performanceGame,value,0);
+            if(!undo)undo=token;
+        }
+    };
+    change(M::GameRate,CoreSetLiveGameFPS,p.game,performanceUndo.game);
+    change(M::Culling,CoreSetLiveVisibility,p.culling,performanceUndo.culling);
+    change(M::Interpolation,CoreSetLiveInterpolationFPS,p.interpolation,performanceUndo.interpolation);
+    change(M::Scenes,CoreSetLiveBKScenes,p.scenes,performanceUndo.scenes);
+    change(M::Overlay,[](const std::string&,int level,int undo){
+        return SetLivePerformanceOverlay(level,undo);
+    },p.overlay,performanceUndo.overlay);
+}
 using SaveState = quest::QuickMenu::SaveState;
 std::shared_ptr<std::atomic<SaveState>> pendingQuestSave;
 bool pendingQuestBattle=false,quickPosePending=false,quickHadOverrides=false,quickHadLayout=false;
@@ -65,6 +109,7 @@ void PollQuestSave(){
     pendingQuestSave.reset();
     if(quickMenu.Battle()==pendingQuestBattle){
         quickMenu.FinishSave(result==SaveState::Saved);
+        if(result==SaveState::Saved)performanceUndo={};
         if(result==SaveState::Saved && pendingQuestBattle)quickHadLayout=quickHadOverrides=true;
     }
     if(result==SaveState::Saved && !pendingQuestBattle){
@@ -78,6 +123,12 @@ void ApplyQuickSettings(quest::QuickMenu::Event event){
     if(event==Event::None)return;
     if(event==Event::Save){BeginQuestSave();return;}
     const auto& s=quickMenu.Preview();
+    if(event==Event::Apply || event==Event::Open)performanceUndo={};
+    if(event==Event::Cancel)PreviewPerformance(s.performance,true);
+    if(event==Event::Preview && quickMenu.Page()==quest::QuickMenu::Performance){
+        PreviewPerformance(s.performance,false);
+        return;
+    }
     if(event==Event::Open){
         quickHadOverrides=paperBattle.hasOptions;
         quickHadLayout=paperBattle.edited;

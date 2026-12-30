@@ -22,7 +22,7 @@ void UpdateQuestSizing(XrTime time,bool battle=false){
  }
  if(battle)sizes=paperBattle.stage;
  if(switched && quick){
-  quickMenu.Open(options,sizes,battle);
+  quickMenu.Open(MenuOptions(),sizes,battle);
   quickHadOverrides=paperBattle.hasOptions;
   quickHadLayout=paperBattle.edited;
   quickPosePending=false;

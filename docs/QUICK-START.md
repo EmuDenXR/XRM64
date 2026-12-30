@@ -4,9 +4,17 @@
 2. Select **Start ROM** to open a game or **Add game folder** to browse your library.
 3. For headset play, connect your headset to the PC and start its OpenXR runtime. Go to **VR Settings → Display** and choose a **Play mode**.
 
-XRM64 checks for updates when it opens. When an update is available, it shows
-the download and restarts after installation. Choose **Later** to skip it for
-this session or change the automatic update setting under **Settings → Interface**.
+**Upgrading the official 0.2.4 portable installation** — Close XRM64 and
+place [Upgrade-XRM64-0.2.4.exe](https://github.com/EmuDenXR/XRM64/releases/download/v0.2.5/Upgrade-XRM64-0.2.4.exe)
+beside the old XRM64.exe. Run the upgrade tool once. The old built-in
+checker skips this release because it cannot ask before downloading.
+Keep a backup of your folder before upgrading.
+
+Starting with 0.2.5, XRM64 can check for updates when it opens. If an update is available, review
+the version and download size. Choose **Download and install** to download
+the update and restart XRM64. **Later**, Esc and closing the prompt leave the
+update undownloaded. You can check again from **Help → Check For Updates**.
+Manage startup checks under **Settings → Interface**.
 
 | Play mode | What you see |
 | --- | --- |
@@ -23,6 +31,13 @@ scale for one game, use **Save to per-game settings**.
 During play, press **Tab** to switch between VR and Flat. To fetch box art, use **Download covers** in the library.
 
 ### Headset timing and camera movement
+
+Supported US versions of **Banjo-Kazooie** and **Banjo-Tooie** default to a
+**60 FPS target**. If audio crackles or the game stutters in demanding scenes,
+try **Adaptive 60 FPS**. Choose **Original** for the game's original timing.
+Change the target under **VR Settings → Culling & Fixes → Frame rate** on
+Windows or **Performance → Game FPS fix** in the headset.
+Some scenes keep their original timing even with the 60 FPS target selected.
 
 Open **XRM64.exe** normally. In Native VR and mixed reality, XRM64 sends completed stereo images to OpenXR independently of the emulation clock. If the headset runs at 90 Hz, a game can still run at its original speed even when the runtime temporarily accepts fewer frames. The number of distinct images depends on the game and your hardware.
 

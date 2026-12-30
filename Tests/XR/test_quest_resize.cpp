@@ -1,5 +1,6 @@
 #include "../../Source/RMG/XR/QuestResize.hpp"
 #include "../../Source/RMG/XR/QuestQuickSettings.hpp"
+#include "../../Source/RMG/XR/FrameMeter.hpp"
 #include <cassert>
 #include <iostream>
 static void testQuickMenu(bool battle){
@@ -50,8 +51,8 @@ static void testQuickMenu(bool battle){
  for(int n=0;n<45;n++)assert(step()==E::None&&m.Selected()==M::MixedReality);
  release();c.x=c.cUp=true;assert(step()==E::None&&m.Page()==M::MR);release();
  assert(move(.24f,0)==E::None&&move(NAN,0)==E::None);
- const M::Row first[]={M::MixedReality,M::Window,M::Camera,M::Hud,M::Parallax};
- const int rows[]={2,2,5,5,10};
+ const M::Row first[]={M::MixedReality,M::Window,M::Camera,M::Hud,M::Parallax,M::Overlay};
+ const int rows[]={2,2,5,5,10,3};
  for(int i=0;i<M::TabCount;++i){
   assert(m.Page()==i&&m.Rows()==rows[i]&&m.Selected()==first[i]);
   up(M::SaveGame);assert(m.Index()==rows[i]&&move(-1,0)==E::None);
@@ -128,8 +129,8 @@ static void testQuickMenu(bool battle){
 
  // Retry saves the same edits. A held through completion cannot close the
  // panel. Further changes followed by B restore the most recent save.
- open();tab(M::BackdropTab,true);right();down(M::Copies);right();
- tab(M::MR);left();tab(M::Display);tab(M::World);down(M::WorldSize);right();
+ open();tab(M::Performance,true);tab(M::BackdropTab,true);right();down(M::Copies);right();
+ tab(M::Performance);tab(M::MR);left();tab(M::Display);tab(M::World);down(M::WorldSize);right();
  up(M::Camera);up(M::SaveGame);c.a=true;assert(step()==E::Save);
  m.FinishSave(false);assert(step()==E::None&&m.Status()==State::Failed&&m.LayoutEdited());
  release();c.a=true;assert(step()==E::Save&&m.Status()==State::Pending);
@@ -137,11 +138,90 @@ static void testQuickMenu(bool battle){
  assert(m.Status()==State::Saved&&m.Active()&&step()==E::None&&!m.LayoutEdited());
  release();down(M::Camera);down(M::WorldSize);right();
  assert(m.Status()==State::Idle&&nearValue(s.world,1.02f));
- tab(M::HUD);tab(M::BackdropTab);right();tab(M::MR);right();
+ tab(M::HUD);tab(M::BackdropTab);right();tab(M::Performance);tab(M::MR);right();
  c.b=true;assert(step()==E::Cancel&&m.Preview().mr==0);
  assert(nearValue(m.Preview().parallax,1.1f)&&m.Preview().copies==1&&nearValue(s.world,1.01f));
+
+ open();tab(M::Performance,true);
+ left();assert(m.Preview().performance.overlay==3);
+ down(M::GameRate);assert(move(1,0)==E::None);
+ down(M::Culling);assert(move(1,0)==E::None);
+ assert(!m.Visible(M::Interpolation));down(M::SaveGame);assert(move(1,0)==E::None);
+ c.b=true;assert(step()==E::Cancel && m.Preview().performance.overlay==0);
+ // DK64 exposes a live culling mode even with no guest FPS or scenes.
+ live.performance={0,-2,1,-2};
+ open();tab(M::Performance,true);
+ assert(m.Rows()==3 && m.Item(2)==M::Culling && m.Editable(M::Culling));
+ assert(!m.Editable(M::GameRate) && !m.Visible(M::Scenes));
+ down(M::GameRate);down(M::Culling);
+ m.SyncPerformance({2,-2,2,-2});
+ assert(m.Preview().performance.overlay==2 && m.Preview().performance.culling==2);
+ right();assert(m.Preview().performance.culling==0);
+ m.SyncPerformance({1,-2,2,-2});
+ assert(m.Preview().performance.overlay==1 && m.Preview().performance.culling==0);
+ c.b=true;assert(step()==E::Cancel && m.Preview().performance.culling==2 &&
+                 m.Preview().performance.overlay==1);
+ live.performance={0,-1,1,0,0};
+ open();tab(M::Performance,true);right();
+ down(M::GameRate);right();assert(m.Preview().performance.game==60);
+ down(M::Culling);right();assert(m.Preview().performance.culling==2);
+ if constexpr(RMGVRFixes::DeveloperInterpolation){
+    down(M::Interpolation);left();assert(m.Preview().performance.interpolation==-1);
+ } else {
+    assert(!m.Visible(M::Interpolation)&&!m.Editable(M::Interpolation));
+    assert(m.Rows()==4 && m.Item(3)==M::Scenes && m.Item(4)==M::SaveGame);
+ }
+ down(M::Scenes);right();assert(m.Preview().performance.scenes==1);
+ down(M::SaveGame);c.a=true;assert(step()==E::Save);m.FinishSave(true);release();
+ down(M::Overlay);right();down(M::GameRate);right();
+ c.b=true;assert(step()==E::Cancel && m.Preview().performance.overlay==1 &&
+    m.Preview().performance.game==60 && m.Preview().performance.culling==2 &&
+    m.Preview().performance.interpolation==(RMGVRFixes::DeveloperInterpolation?-1:0) && m.Preview().performance.scenes==1);
+ live.performance.game=0;
+ open();tab(M::Performance,true);up(M::SaveGame);up(M::Scenes);
+ assert(move(1,0)==E::None);c.b=true;assert(step()==E::Cancel);
+}
+static void testFrameMeter(){
+ // Session 16, DK64 game bits 12, low two bits are the live override.
+ for(int mode : {0,1,2}) {
+    assert(rmgxr_visibility_selection(16u|12u|3u,mode)==mode);
+    assert(rmgxr_visibility_selection(16u|12u|unsigned(mode),0)==mode);
+    assert(rmgxr_visibility_selection(16u|3u,mode)==-1);
+ }
+ assert(rmgxr_dk64_visibility_tier(0,0,0)==-1);
+ assert(rmgxr_dk64_visibility_tier(1,0,0)==0);
+ assert(rmgxr_dk64_visibility_tier(1,1,0)==-2);
+ assert(rmgxr_dk64_visibility_tier(1,1,1)==3);
+ using XR::quest::FrameMeter;
+ uint32_t origin=0;
+ assert(!rmgxr_vi_flip(&origin,0x10000,2));
+ assert(!rmgxr_vi_flip(&origin,0x10000+640,2));
+ assert(!rmgxr_vi_flip(&origin,0,0));
+ assert(rmgxr_vi_flip(&origin,0x50000,2));
+ FrameMeter meter;
+ rmgxr_frame_stats sample{0,0,-1,1,3,0};
+ assert(meter.Tick(0,sample,true,0,0));
+ for(unsigned n=1;n<=120;++n){
+    const bool swap=(n%4==0);
+    if(n%2==0){
+        ++sample.vi;
+        sample.flips+=rmgxr_vi_flip(&origin,((n/4)%2)?0x10000:0x50000,2);
+    }
+    meter.Tick(1000.*n/120.,sample,swap,n*3/4,n/2);
+ }
+ assert(meter.display.game==30 && meter.display.vr==30 && meter.display.xr==90);
+ assert(meter.display.vi==60 && meter.display.generated==60 && meter.display.peak==33);
+ sample.timing=1;
+ for(unsigned i=1;i<=60;++i){
+     ++sample.vi;++sample.flips;
+     meter.Tick(1000.+i*1000./60.,sample,true,90+i*2,60);
+ }
+ assert(meter.display.game==60 && meter.display.xr==120 && meter.display.generated==0);
+ assert(meter.display.timing==1 && meter.display.tier==3);
+ assert(meter.Tick(6000,sample,false,500,60) && meter.display.game==-1);
 }
 int main(){using namespace XR::quest;
+ testFrameMeter();
  testQuickMenu(false);
  testQuickMenu(true);
  std::cout<<"Quest VR settings PASS. Field and Battle tabs, camera routing, sky, placement, retry, save and undo.\n";

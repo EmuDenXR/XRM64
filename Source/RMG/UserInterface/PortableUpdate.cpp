@@ -1,5 +1,6 @@
 #include "PortableUpdate.hpp"
 #include <RMG-Core/Archive.hpp>
+#include <RMG-Core/Version.hpp>
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -17,6 +18,7 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QProgressDialog>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QVersionNumber>
@@ -186,7 +188,8 @@ std::optional<Release> NewestRelease(const QJsonArray& releases, const QString& 
         const auto version = ParseVersion(tag);
         if (object.value("draft").toBool() || !version || !Newer(*version, *best)) continue;
         const auto number = tag.startsWith('v') ? tag.mid(1) : tag;
-        const auto name = "XRM64-" + number + "-Windows-x64.zip";
+        // Pre-consent clients only match the legacy name. Never publish that alias.
+        const auto name = "XRM64-" + number + "-Windows-x64-Portable.zip";
         const auto expectedUrl = origin + "/EmuDenXR/XRM64/releases/download/" + tag + '/' + name;
         for (const auto& item : object.value("assets").toArray()) {
             const auto asset = item.toObject();
@@ -206,6 +209,26 @@ std::optional<Release> NewestRelease(const QJsonArray& releases, const QString& 
 
 bool DownloadAndSchedule(QWidget* parent, const Release& release)
 {
+    // Both startup and Help use this gate. Do not create a staging folder
+    // or contact the asset URL until the user accepts this exact release.
+    QMessageBox prompt(parent);
+    prompt.setObjectName("xrm64UpdateConsent");
+    prompt.setWindowTitle("XRM64 update available");
+    prompt.setTextFormat(Qt::PlainText);
+    prompt.setIcon(QMessageBox::Question);
+    prompt.setText("Update XRM64 to " + release.version + "?");
+    prompt.setInformativeText(
+        QString("You're running XRM64 %1. The download is %2 MB.\n\n"
+                "XRM64 will restart to install the update. Your settings, saves and game profiles will be kept.")
+            .arg(QString::fromStdString(CoreGetVersion()))
+            .arg(release.size / 1000000.0, 0, 'f', 1));
+    auto* download = prompt.addButton("Download and install", QMessageBox::AcceptRole);
+    auto* later = prompt.addButton("Later", QMessageBox::RejectRole);
+    prompt.setDefaultButton(later);
+    prompt.setEscapeButton(later);
+    prompt.exec();
+    if (prompt.clickedButton() != download) return false;
+
     const QDir install(QCoreApplication::applicationDirPath());
     QTemporaryDir work(install.filePath(".xrm64-update-XXXXXX"));
     auto error = [&](const QString& message) {
@@ -221,8 +244,8 @@ bool DownloadAndSchedule(QWidget* parent, const Release& release)
     QNetworkRequest request(release.url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     auto* reply = manager.get(request);
-    QProgressDialog progress("Downloading XRM64 " + release.version + "…", "Later", 0, 100, parent);
-    progress.setWindowTitle("XRM64 update available");
+    QProgressDialog progress("Downloading XRM64 " + release.version + "…", "Cancel", 0, 100, parent);
+    progress.setWindowTitle("XRM64 update");
     progress.setWindowModality(Qt::ApplicationModal);
     progress.setMinimumDuration(0);
     progress.setAutoClose(false);
@@ -257,7 +280,7 @@ bool DownloadAndSchedule(QWidget* parent, const Release& release)
     const auto unpacked = work.filePath("payload");
     if (!QDir().mkpath(unpacked) || !CoreUnzip(archivePath.toStdU32String(), unpacked.toStdU32String()))
         return error("Could not unpack the update.");
-    const auto payload = QDir(unpacked).filePath(QFileInfo(release.fileName).completeBaseName());
+    const auto payload = QDir(unpacked).filePath("XRM64-" + release.version + "-Windows-x64");
     if (!QFileInfo::exists(QDir(payload).filePath(Program())))
         return error("The release ZIP has an unexpected folder layout.");
 

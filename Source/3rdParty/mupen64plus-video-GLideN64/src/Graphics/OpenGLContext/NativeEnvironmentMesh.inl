@@ -10,6 +10,7 @@ inline ::rmgxr::projective_sky::Plane gProjectiveSkyPlane;
 inline bool gProjectiveSkyDraw=false;
 inline bool ProjectiveSkyTrial(){const char*v=::rmgxr::frame_environment::Get(::rmgxr::frame_environment::Key::PROJECTIVE_SKY);return v&&v[0]=='1';}
 inline bool gCameraBackdropDraw=false;
+inline bool gFiniteSkyDraw=false;
 inline bool gEnvironmentDraw=false,gEnvironmentDmaDraw=false,gEnvironmentCanvasDraw=false,gEnvironmentRasterCanvasDraw=false;
 inline std::array<float,4> gEnvironmentCanvasBounds{};
 inline float gEnvironmentCanvasPhase=0;
@@ -18,8 +19,9 @@ inline std::array<float,2>gEnvironmentCanvasRoll{1,0};
 inline camera::Matrix gEnvironmentDmaInverse{};
 inline const std::array<::rmgxr::cylindrical_sky::Point,3>*gCylindricalCapTriangle=nullptr;
 inline const std::array<::rmgxr::mixed_raster::LiveVertex,6>*gCylindricalCapSample=nullptr;
-struct EnvironmentProof {bool capFill=false;std::array<::rmgxr::cylindrical_sky::Point,3>cap{};bool expanded=false;std::array<::rmgxr::mixed_raster::LiveVertex,6>live{};bool cameraBackdrop=false;bool active=false,dma=false,canvas=false,raster=false,projective=false,opaque=false,opaqueLive=false,poleFill=false,periodic=false;::rmgxr::projective_sky::Plane plane{};float phase=0;std::array<float,4> bounds{};std::array<float,2>roll{1,0};std::array<float,2>lens{};camera::Matrix inverse{};EnvironmentProof(bool accepted=false):active(accepted){}operator bool()const{return active;}};
+struct EnvironmentProof {bool finiteSky=false;bool capFill=false;std::array<::rmgxr::cylindrical_sky::Point,3>cap{};bool expanded=false;std::array<::rmgxr::mixed_raster::LiveVertex,6>live{};bool cameraBackdrop=false;bool active=false,dma=false,canvas=false,raster=false,projective=false,opaque=false,opaqueLive=false,poleFill=false,periodic=false;::rmgxr::projective_sky::Plane plane{};float phase=0;std::array<float,4> bounds{};std::array<float,2>roll{1,0};std::array<float,2>lens{};camera::Matrix inverse{};EnvironmentProof(bool accepted=false):active(accepted){}operator bool()const{return active;}};
 struct EnvironmentDrawScope {
+ bool previousFiniteSky=gFiniteSkyDraw;
  std::array<::rmgxr::cylindrical_sky::Point,3>cap{};
  const std::array<::rmgxr::cylindrical_sky::Point,3>*previousCap=gCylindricalCapTriangle;
  const std::array<::rmgxr::mixed_raster::LiveVertex,6>*previousCapSample=gCylindricalCapSample;
@@ -31,10 +33,10 @@ struct EnvironmentDrawScope {
  bool previousCameraBackdrop=gCameraBackdropDraw;
  bool previousProjective=gProjectiveSkyDraw;::rmgxr::projective_sky::Plane previousPlane=gProjectiveSkyPlane;
  bool previous,previousDma,previousCanvas,previousRaster;float previousPhase;std::array<float,4> previousBounds;std::array<float,2>previousRoll;camera::Matrix previousInverse;
- explicit EnvironmentDrawScope(EnvironmentProof proof):previous(gEnvironmentDraw),previousDma(gEnvironmentDmaDraw),previousCanvas(gEnvironmentCanvasDraw),previousRaster(gEnvironmentRasterCanvasDraw),previousPhase(gEnvironmentCanvasPhase),previousBounds(gEnvironmentCanvasBounds),previousRoll(gEnvironmentCanvasRoll){::rmgxr::mixed_raster::opaqueLive=proof.active&&proof.opaqueLive;gCameraBackdropDraw=proof.active&&proof.cameraBackdrop;if(proof.active&&proof.capFill){live=proof.live;cap=proof.cap;gCylindricalCapTriangle=&cap;gCylindricalCapSample=&live;}else{gCylindricalCapTriangle=nullptr;gCylindricalCapSample=nullptr;}if(proof.active&&proof.expanded){live=proof.live;::rmgxr::mixed_raster::liveVertices=&live;}else ::rmgxr::mixed_raster::liveVertices=nullptr;::rmgxr::mixed_raster::opaqueCapture=proof.active&&proof.opaque;::rmgxr::mixed_raster::poleFill=proof.active&&proof.poleFill;::rmgxr::mixed_raster::periodicRaster=proof.active&&proof.periodic;gProjectiveSkyDraw=proof.active&&proof.projective;if(gProjectiveSkyDraw)gProjectiveSkyPlane=proof.plane;gEnvironmentRasterCanvasDraw=proof.active&&proof.raster;gEnvironmentCanvasDraw=proof.active&&proof.canvas;if(gEnvironmentCanvasDraw){gEnvironmentCanvasBounds=proof.bounds;gEnvironmentCanvasPhase=proof.phase;gEnvironmentCanvasRoll=proof.roll;gEnvironmentCanvasLens=proof.lens;}if(previousDma)previousInverse=gEnvironmentDmaInverse;gEnvironmentDraw=proof.active;gEnvironmentDmaDraw=proof.active&&proof.dma;if(gEnvironmentDmaDraw)gEnvironmentDmaInverse=proof.inverse;}
+ explicit EnvironmentDrawScope(EnvironmentProof proof):previous(gEnvironmentDraw),previousDma(gEnvironmentDmaDraw),previousCanvas(gEnvironmentCanvasDraw),previousRaster(gEnvironmentRasterCanvasDraw),previousPhase(gEnvironmentCanvasPhase),previousBounds(gEnvironmentCanvasBounds),previousRoll(gEnvironmentCanvasRoll){::rmgxr::mixed_raster::opaqueLive=proof.active&&proof.opaqueLive;gCameraBackdropDraw=proof.active&&proof.cameraBackdrop;if(proof.active&&proof.capFill){live=proof.live;cap=proof.cap;gCylindricalCapTriangle=&cap;gCylindricalCapSample=&live;}else{gCylindricalCapTriangle=nullptr;gCylindricalCapSample=nullptr;}if(proof.active&&proof.expanded){live=proof.live;::rmgxr::mixed_raster::liveVertices=&live;}else ::rmgxr::mixed_raster::liveVertices=nullptr;::rmgxr::mixed_raster::opaqueCapture=proof.active&&proof.opaque;::rmgxr::mixed_raster::poleFill=proof.active&&proof.poleFill;::rmgxr::mixed_raster::periodicRaster=proof.active&&proof.periodic;gProjectiveSkyDraw=proof.active&&proof.projective;if(gProjectiveSkyDraw)gProjectiveSkyPlane=proof.plane;gEnvironmentRasterCanvasDraw=proof.active&&proof.raster;gEnvironmentCanvasDraw=proof.active&&proof.canvas;if(gEnvironmentCanvasDraw){gEnvironmentCanvasBounds=proof.bounds;gEnvironmentCanvasPhase=proof.phase;gEnvironmentCanvasRoll=proof.roll;gEnvironmentCanvasLens=proof.lens;}if(previousDma)previousInverse=gEnvironmentDmaInverse;gEnvironmentDraw=proof.active;gFiniteSkyDraw=proof.active&&proof.finiteSky;gEnvironmentDmaDraw=proof.active&&proof.dma;if(gEnvironmentDmaDraw)gEnvironmentDmaInverse=proof.inverse;}
  explicit EnvironmentDrawScope(bool active):EnvironmentDrawScope(EnvironmentProof(active)){}
  EnvironmentDrawScope(const EnvironmentDrawScope&)=delete;EnvironmentDrawScope&operator=(const EnvironmentDrawScope&)=delete;
- ~EnvironmentDrawScope(){::rmgxr::mixed_raster::opaqueLive=previousOpaqueLive;gCameraBackdropDraw=previousCameraBackdrop;gCylindricalCapTriangle=previousCap;gCylindricalCapSample=previousCapSample;::rmgxr::mixed_raster::liveVertices=previousLive;::rmgxr::mixed_raster::opaqueCapture=previousOpaque;::rmgxr::mixed_raster::poleFill=previousPoleFill;::rmgxr::mixed_raster::periodicRaster=previousPeriodic;gEnvironmentCanvasLens=previousLens;gProjectiveSkyDraw=previousProjective;gProjectiveSkyPlane=previousPlane;gEnvironmentRasterCanvasDraw=previousRaster;gEnvironmentCanvasDraw=previousCanvas;gEnvironmentCanvasBounds=previousBounds;gEnvironmentCanvasPhase=previousPhase;gEnvironmentCanvasRoll=previousRoll;gEnvironmentDraw=previous;gEnvironmentDmaDraw=previousDma;if(previousDma)gEnvironmentDmaInverse=previousInverse;}
+ ~EnvironmentDrawScope(){::rmgxr::mixed_raster::opaqueLive=previousOpaqueLive;gCameraBackdropDraw=previousCameraBackdrop;gCylindricalCapTriangle=previousCap;gCylindricalCapSample=previousCapSample;::rmgxr::mixed_raster::liveVertices=previousLive;::rmgxr::mixed_raster::opaqueCapture=previousOpaque;::rmgxr::mixed_raster::poleFill=previousPoleFill;::rmgxr::mixed_raster::periodicRaster=previousPeriodic;gEnvironmentCanvasLens=previousLens;gProjectiveSkyDraw=previousProjective;gProjectiveSkyPlane=previousPlane;gEnvironmentRasterCanvasDraw=previousRaster;gEnvironmentCanvasDraw=previousCanvas;gEnvironmentCanvasBounds=previousBounds;gEnvironmentCanvasPhase=previousPhase;gEnvironmentCanvasRoll=previousRoll;gEnvironmentDraw=previous;gFiniteSkyDraw=previousFiniteSky;gEnvironmentDmaDraw=previousDma;if(previousDma)gEnvironmentDmaInverse=previousInverse;}
 };
 // Screen-edited perspective sky polygons retain meaningful reciprocal W for UVs,
 // but their XY/Z have explicitly replaced the game projection. Recognize only
@@ -390,7 +392,12 @@ template<class Params>EnvironmentProof ObserveEnvironmentMesh(const Params&p,boo
   std::abs(gDP.scissor.ulx)<=VI.width*.02f&&std::abs(gDP.scissor.uly)<=logicalHeight*.02f&&std::abs(gDP.scissor.lrx-VI.width)<=VI.width*.02f&&std::abs(gDP.scissor.lry-logicalHeight)<=logicalHeight*.02f&&gDP.scissor.ulx>=left-1&&gDP.scissor.uly>=top-1&&gDP.scissor.lrx<=left+width+1&&gDP.scissor.lry<=top+height+1;
  const bool insetViewport=std::abs(width-VI.width)<=1&&std::abs(height-logicalHeight)<=4&&std::abs(gSP.viewport.vtrans[0]-width/2)<=1&&std::abs(gSP.viewport.vtrans[1]-height/2)<=1&&gDP.scissor.ulx>=0&&gDP.scissor.uly>=0&&gDP.scissor.lrx<=width&&gDP.scissor.lry<=height&&gDP.scissor.lrx-gDP.scissor.ulx>=width*.9f&&gDP.scissor.lry-gDP.scissor.uly>=height*.9f&&std::abs(gDP.scissor.ulx-(width-gDP.scissor.lrx))<=1&&std::abs(gDP.scissor.uly-(height-gDP.scissor.lry))<=1;
  const bool cinematicViewport=environment_mesh::CinematicCrop(VI.width,unsigned(logicalHeight),gSP.viewport.vscale,gSP.viewport.vtrans,{float(gDP.scissor.ulx),float(gDP.scissor.uly),float(gDP.scissor.lrx),float(gDP.scissor.lry)});
- if(!regularViewport&&!overscanViewport&&!insetViewport&&!cinematicViewport)return reject();
+ // Tooie uses the actual VI raster (304x228), shrinking the viewport and
+ // scissor together during letterboxing. Do not change the logical HUD size.
+ const bool tooieViewport=!dma&&gSP.geometryMode==0x00200404U&&overlay::TooieUS()&&
+  environment_mesh::CenteredRaster(VI.width,VI.height,gSP.viewport.vscale,gSP.viewport.vtrans,
+   {float(gDP.scissor.ulx),float(gDP.scissor.uly),float(gDP.scissor.lrx),float(gDP.scissor.lry)});
+ if(!regularViewport&&!overscanViewport&&!insetViewport&&!cinematicViewport&&!tooieViewport)return reject();
  if(gSP.texture.on)for(unsigned tile=0;tile<2;++tile)if(gSP.textureTile[tile]&&gSP.textureTile[tile]->textureMode!=TEXTUREMODE_NORMAL)return reject();
  const float*projection=&gSP.matrix.projection[0][0],*combined=&gSP.matrix.combined[0][0];camera::Matrix inverse;
  if(dma){if(!camera::gForcedProjection.EnvironmentDmaDraw(projection,combined,true,(uint64_t(gDP.colorImage.address)<<32)|gDP.colorImage.width,inverse))return reject();e.dmaCentered=true;}
@@ -402,7 +409,16 @@ template<class Params>EnvironmentProof ObserveEnvironmentMesh(const Params&p,boo
  // Recover even tiny rolls: the broad matrix-equality tolerance must not
  // suppress a rotation that the stricter complete-corner proof can observe.
  std::array<float,2>canvasRoll{1,0};if(!dma&&environment_mesh::PlanarRoll(projection,combined,canvasRoll))translated=true;
- if(!dma&&!sameCombined){camera::Matrix pMatrix{},cMatrix{};std::copy(projection,projection+16,pMatrix.begin());std::copy(combined,combined+16,cMatrix.begin());e.cameraCancelled=environment_mesh::CameraCancelled(pMatrix,cMatrix,inverse);if(!e.cameraCancelled&&gEnvironmentMeshes.AngularOpen()){e.cameraCancelled=environment_mesh::CenteredRotation(pMatrix,cMatrix,inverse);if(e.cameraCancelled){static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"0.93E ROTATED-ENVIRONMENT-DETAIL same sky projection/target; unit-rigid origin, rotation only");}}if(!e.cameraCancelled&&!translated)return reject();}
+ if(!dma&&!sameCombined){
+  camera::Matrix pMatrix{},cMatrix{};
+  std::copy(projection,projection+16,pMatrix.begin());std::copy(combined,combined+16,cMatrix.begin());
+  e.cameraCancelled=environment_mesh::CameraCancelled(pMatrix,cMatrix,inverse,tooieViewport);
+  if(!e.cameraCancelled&&gEnvironmentMeshes.AngularOpen()){
+   e.cameraCancelled=environment_mesh::CenteredRotation(pMatrix,cMatrix,inverse);
+   if(e.cameraCancelled){static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"0.93E ROTATED-ENVIRONMENT-DETAIL same sky projection/target; unit-rigid origin, rotation only");}
+  }
+  if(!e.cameraCancelled&&!translated)return reject();
+ }
  const unsigned count=p.elements?p.elementsCount:p.verticesCount;if(count<3||count>65536||count%3||(p.elements&&unsigned(p.elementsType)!=0x1401U&&unsigned(p.elementsType)!=0x1403U))return reject();
  float minDepth=1e30f,maxDepth=-1e30f,minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f;bool positiveW=true;
  e.minW=1e30f;e.maxW=-1e30f;e.opaque=true;
@@ -429,7 +445,7 @@ template<class Params>EnvironmentProof ObserveEnvironmentMesh(const Params&p,boo
  e.translatedCanvas=complete&&translated&&!sameCombined&&e.opaque&&minDepth>=.99f&&maxDepth<.99999f&&std::abs(e.minW-combined[15])<=e.minW*.00002f&&std::abs(minDepth-combined[14]/combined[15])<.00002f&&maxX-minX>=1.9f&&maxY-minY>=1.5f&&minX>=-64&&maxX<=64&&minY>=-64&&maxY<=64;
  e.canvas=complete&&((sameCombined&&minX<=-1.5f&&maxX>=1.5f&&minY<=-1.5f&&maxY>=1.5f)||e.translatedCanvas);
  if(!dma&&!sameCombined&&!e.cameraCancelled&&!e.translatedCanvas)return reject();
- const bool cancelledCrop=cinematicViewport&&e.cameraCancelled;
+ const bool cancelledCrop=(cinematicViewport||tooieViewport)&&e.cameraCancelled;
  if(!regularViewport&&!overscanViewport&&!e.translatedCanvas&&!cancelledCrop)return reject();
  if(e.translatedCanvas)e.material=gDP.combine.mux^(gDP.otherMode._u64*1099511628211ULL)^(uint64_t(gDP.textureImage.address)<<1);
  e.roll=canvasRoll;
@@ -438,7 +454,7 @@ template<class Params>EnvironmentProof ObserveEnvironmentMesh(const Params&p,boo
  e.fixedDepth|=e.canvas||(gEnvironmentMeshes.Canvas()&&constantPlane);
  e.ndcDepth=(minDepth+maxDepth)/2;
  if(((!regularViewport&&!cancelledCrop)||(gSP.geometryMode&G_ZBUFFER))&&!e.fixedDepth)return reject();
- if(cancelledCrop){static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"1.21A CINEMATIC-ENVIRONMENT: symmetric source crop plus rigid camera cancellation; angular sky, source scissor unchanged");}
+ if(cancelledCrop&&!tooieViewport){static unsigned notes=0;if(notes++<6)LOG(LOG_MINIMAL,"1.21A CINEMATIC-ENVIRONMENT: symmetric source crop plus rigid camera cancellation; angular sky, source scissor unchanged");}
  std::copy(dma?combined:projection,(dma?combined:projection)+16,e.projection.begin());e.admissible=true;e.beforeWorld=!overlay::gSharedPhase.world;e.references=count;e.target=gDP.colorImage.address;
  const bool hadCanvas=gEnvironmentMeshes.Canvas();const bool accepted=gEnvironmentMeshes.Observe(e);
  if(accepted&&!hadCanvas&&e.translatedCanvas&&(minY>=0||maxY<=0)){static unsigned pitches=0;if(pitches++<6)LOG(LOG_MINIMAL,"0.82E PITCHED-SKY-SEED y=[%.6f %.6f]; original raster overlap without centre crossing",minY,maxY);}
@@ -448,7 +464,9 @@ template<class Params>EnvironmentProof ObserveEnvironmentMesh(const Params&p,boo
 
  if(accepted&&e.cameraCancelled){static unsigned logs=0;if(logs++<6)LOG(LOG_MINIMAL,"1.01C CANCELLED-CAMERA-ENVIRONMENT refs=%u target=%x; rigid camera-origin cancellation",count,e.target);}
  if(accepted&&e.fixedDepth){static unsigned logs=0;if(logs++<6)LOG(LOG_MINIMAL,"0.78D FIXED-DEPTH-ENVIRONMENT refs=%u target=%x; far canvas rotation only",count,e.target);}
- EnvironmentProof proof(accepted);if(accepted&&gEnvironmentMeshes.Canvas()){proof.canvas=true;proof.roll=canvasRoll;proof.bounds=e.translatedCanvas?e.bounds:gEnvironmentMeshes.Bounds();if(e.translatedCanvas){proof.phase=-(e.bounds[0]+e.bounds[1])/(2*(e.bounds[1]-e.bounds[0]));static unsigned panels=0;if(panels++<6)LOG(LOG_MINIMAL,"0.82A TRANSLATED-SKY-CANVAS original far panel; periodic same-material continuation; phase=%.6f",proof.phase);}static unsigned logs=0;if(logs++<6)LOG(LOG_MINIMAL,"0.78F ENVIRONMENT-CANVAS complete canvas independent of clip depth; no ROM key; source unchanged");}if(accepted&&dma){proof.dma=true;proof.inverse=inverse;}return proof;
+ EnvironmentProof proof(accepted);
+ proof.finiteSky=accepted&&tooieViewport&&e.cameraCancelled&&gEnvironmentMeshes.AngularOpen();
+ if(accepted&&gEnvironmentMeshes.Canvas()){proof.canvas=true;proof.roll=canvasRoll;proof.bounds=e.translatedCanvas?e.bounds:gEnvironmentMeshes.Bounds();if(e.translatedCanvas){proof.phase=-(e.bounds[0]+e.bounds[1])/(2*(e.bounds[1]-e.bounds[0]));static unsigned panels=0;if(panels++<6)LOG(LOG_MINIMAL,"0.82A TRANSLATED-SKY-CANVAS original far panel; periodic same-material continuation; phase=%.6f",proof.phase);}static unsigned logs=0;if(logs++<6)LOG(LOG_MINIMAL,"0.78F ENVIRONMENT-CANVAS complete canvas independent of clip depth; no ROM key; source unchanged");}if(accepted&&dma){proof.dma=true;proof.inverse=inverse;}return proof;
 }
 
 // Full-raster procedural sky: perspective scene, primitive-depth source with

@@ -461,7 +461,11 @@ static void plugin_disconnect_rsp(void)
 
 static void rmgxr_general_invalidate(void *u,uint32_t a,size_t n){(void)u;invalidate_r4300_cached_code(&g_dev.r4300,a,n);invalidate_r4300_cached_code(&g_dev.r4300,a^0x20000000U,n);}
 static void rmgxr_general_emit(const char *s){DebugMessage(M64MSG_INFO,"%s",s);}
-static void rmgxr_general_process_dlist(void){rmgxr_paper_general_tick(g_dev.rdram.dram,g_dev.rdram.dram_size,ROM_SETTINGS.MD5,rmgxr_general_invalidate,NULL,rmgxr_general_emit);gfx.processDList();}
+static void rmgxr_general_process_dlist(void)
+{
+    rmgxr_paper_general_tick(g_dev.rdram.dram,g_dev.rdram.dram_size,ROM_SETTINGS.MD5,rmgxr_general_invalidate,NULL,rmgxr_general_emit);
+    rmgxr_process_graphics_task(mem_base_u32(g_mem_base,MM_RSP_MEM));
+}
 
 static m64p_error plugin_connect_rsp(m64p_dynlib_handle plugin_handle)
 {

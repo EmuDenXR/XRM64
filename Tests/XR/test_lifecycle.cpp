@@ -54,6 +54,7 @@ std::atomic<unsigned>frameWaitCalls{0},frameBeginCalls{0};
 std::atomic<DWORD>lastWaitThread{0};std::atomic<bool>frameWaitFail{false};
 struct { bool render=true, views=true, timeout=false; int failAcquire=-1, failWait=-1;
     int acquires=0, waits=0, releases=0, ends=0, layers=-1;
+    unsigned imageIndex=0;
     bool hud=false,world=false; bool endFail=false, releaseFail=false; float pitch=0,vertical=0;float shift=0, submittedX=0, submittedFov=0; } sim;
 XrResult XRAPI_CALL xrWaitFrame(XrSession,const XrFrameWaitInfo*,XrFrameState* s) {
     ++frameWaitCalls;lastWaitThread=GetCurrentThreadId();if(frameWaitFail)return XR_ERROR_RUNTIME_FAILURE;s->shouldRender=sim.render; s->predictedDisplayTime=123; return XR_SUCCESS;
@@ -71,7 +72,7 @@ XrResult XRAPI_CALL xrLocateViews(XrSession,const XrViewLocateInfo* i,XrViewStat
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL xrAcquireSwapchainImage(XrSwapchain c,const XrSwapchainImageAcquireInfo*,uint32_t* i) {
-    ++sim.acquires; *i=0; return reinterpret_cast<intptr_t>(c)==sim.failAcquire ? XR_ERROR_RUNTIME_FAILURE : XR_SUCCESS;
+    ++sim.acquires; *i=sim.imageIndex; return reinterpret_cast<intptr_t>(c)==sim.failAcquire ? XR_ERROR_RUNTIME_FAILURE : XR_SUCCESS;
 }
 XrResult XRAPI_CALL xrWaitSwapchainImage(XrSwapchain c,const XrSwapchainImageWaitInfo*) {
     ++sim.waits;
@@ -111,7 +112,10 @@ struct MockGL {
  void glScissor(GLint,GLint,GLsizei,GLsizei){}
     void glGetIntegerv(GLenum e,GLint*v){if(e==GL_VIEWPORT){v[0]=v[1]=0;v[2]=640;v[3]=480;}else*v=0;}
     void glBlitFramebuffer(GLint x0,GLint y0,GLint x1,GLint y1,GLint,GLint,GLint,GLint,GLbitfield,GLenum){++blits;lastBlitSource={x0,y0,x1,y1};}
-    void glGenFramebuffers(GLsizei n,GLuint* v) {for(int i=0;i<n;++i)v[i]=10+i;}
+    GLuint next=10;
+    int checks=0,retired=0;
+    bool failNext=false;
+    void glGenFramebuffers(GLsizei n,GLuint* v) {for(int i=0;i<n;++i)v[i]=next++;}
     void glGetFloatv(GLenum e,GLfloat*v){if(e==GL_DEPTH_CLEAR_VALUE)*v=1;else for(int i=0;i<4;++i)v[i]=0;}
     void glGetBooleanv(GLenum e,GLboolean*v){if(e==GL_DEPTH_WRITEMASK)*v=GL_TRUE;else for(int i=0;i<4;++i)v[i]=GL_TRUE;}
     bool glIsEnabled(GLenum){return true;}
@@ -126,9 +130,13 @@ struct MockGL {
     void glFramebufferTexture2D(GLenum,GLenum,GLenum,GLuint,GLint) {}
     void glFramebufferRenderbuffer(GLenum,GLenum,GLenum,GLuint) {}
     void glDrawBuffers(GLsizei,const GLenum*) {}
-    GLenum glCheckFramebufferStatus(GLenum) { return GL_FRAMEBUFFER_COMPLETE; }
+    GLenum glCheckFramebufferStatus(GLenum) {
+        ++checks;
+        if(failNext){failNext=false;return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;}
+        return GL_FRAMEBUFFER_COMPLETE;
+    }
     void glFlush() {}
-    void glDeleteFramebuffers(GLsizei,const GLuint*) {}
+    void glDeleteFramebuffers(GLsizei n,const GLuint* ids) {for(int i=0;i<n;++i)retired+=ids[i]!=0;}
     void glDeleteRenderbuffers(GLsizei,const GLuint*) {}
 };
 // Colour output is covered with a real GL context in test_desktop_mirror_gpu.
@@ -195,8 +203,39 @@ int stats(uint64_t*s,uint64_t*p,uint64_t*h){*s=serial;*p=pairs;*h=hudDraws;retur
 void setup(Impl& x) { sim={};g_liveBackgroundEnabled=0;g_liveBackgroundPlacement=0;g_liveBackgroundWidth=2;g_liveBackgroundHeight=1.5f;g_liveBackgroundCopies=4;g_liveBackgroundParallax=1;g_liveBackgroundDistance=2.5f;g_liveBackgroundX=0;g_liveBackgroundY=.15f;g_recenterRequests=0;x.directRecenterSeen=0;serial=pairs=hudDraws=0;menu=blits=0;g_liveHudPlacement=0;g_liveHudWidth=2.f;g_liveHudDistance=2.5f;g_liveHudOffsetX=0;g_liveHudOffsetY=.15f; x.directThread=GetCurrentThreadId();x.directGetStats=stats; }
 void begin(Impl& x) { RMGXRDirectEyeFrame f; assert(x.BeginDirectFrame(&f)); serial=f.serial;pairs=7; }
 void hud(Impl&x){RMGXRDirectEyeFrame f;f.requestHud=1;assert(x.BeginDirectFrame(&f));serial=f.serial;hudDraws=4;assert(f.hudFramebuffer&&f.hudWidth==1600&&f.hudHeight==1200);}
+void checkTargetReuse(){
+    Impl x;setup(x);
+    x.directUsesEyeFboCache=true;
+    for(unsigned eye=0;eye<2;++eye)
+        x.swapchainImages[eye]={{40+eye},{42+eye},{44+eye}};
+    x.hudSwapchainImages={{50},{51},{52}};
+    std::array<std::array<GLuint,3>,3> saved{};
+    const int clears=depthClears;
+    for(unsigned frame=0;frame<60;++frame){
+        const unsigned slot=sim.imageIndex=frame%3;
+        begin(x);hud(x);
+        const std::array<GLuint,3> ids{x.directFbo[0],x.directFbo[1],x.directHudFbo};
+        if(frame<3)saved[slot]=ids;
+        else assert(saved[slot]==ids);
+        assert(x.EndDirectFrame(true));
+    }
+    assert(x.mock.checks==9 && depthClears==clears+60);
+    assert(sim.acquires==180 && sim.waits==180 && sim.releases==180);
+    // Replace one color attachment, simulate a failed FBO check and retry.
+    x.swapchainImages[0][2].image=70;
+    x.mock.failNext=true;
+    begin(x);hud(x);
+    assert(x.mock.checks==11 && x.directFbo[0]==x.directFallbackFbo[0]);
+    assert(x.EndDirectFrame(true));
+    begin(x);hud(x);
+    assert(x.mock.checks==12 && x.directFbo[0]!=x.directFallbackFbo[0]);
+    assert(x.EndDirectFrame(true));
+    x.DestroyDirectBridge();
+    assert(x.mock.retired==12);
+}
 int main() {
  _putenv_s("RMG_XR_NATIVE_HUD","1");_putenv_s("RMG_XR_NATIVE_CAMERA","");
+ checkTargetReuse();
  {Impl x;setup(x);const int stores=hudDepthStores,clears=depthClears;hud(x);assert(x.directHudDepth&&x.directHudDepthWidth==1600&&x.directHudDepthHeight==1200&&hudDepthStores==stores+1&&depthClears>clears);assert(x.EndDirectFrame(true));hud(x);assert(hudDepthStores==stores+1);assert(x.EndDirectFrame(true));x.DestroyDirectBridge();assert(!x.directHudDepth&&!x.directHudDepthWidth&&!x.directHudDepthHeight);}
 
     _putenv_s("RMG_XR_NATIVE_HUD","");

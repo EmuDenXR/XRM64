@@ -5,6 +5,9 @@
 #include <osal_files.h>
 
 #include "Combiner.h"
+#include "RMGXRPerfTiming.h"
+#include "Log.h"
+#include "DisplayWindow.h"
 #include "DebugDump.h"
 #include "gDP.h"
 #include "Config.h"
@@ -105,9 +108,9 @@ void CombinerInfo::init()
 	if (m_combiners.empty()) {
 		setPolygonMode(DrawingState::TexRect);
 		gDP.otherMode.cycleType = G_CYC_COPY;
-		setCombine(EncodeCombineMode(0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0));
+		setCombine(EncodeCombineMode(0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0), true);
 		gDP.otherMode.cycleType = G_CYC_FILL;
-		setCombine(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE));
+		setCombine(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE), true);
 	}
 
 	m_shadowmapProgram.reset(gfxContext.createDepthFogShader());
@@ -288,7 +291,26 @@ void CombinerInfo::update()
 //	}
 }
 
-void CombinerInfo::setCombine(u64 _mux )
+// Log cache misses only. No per-draw formatting, file access, or GL fences.
+// Duration covers program construction and linking, not first use on the GPU.
+static void reportCompile(const CombinerKey& key, bool startup, double ms)
+{
+	char line[192];
+	std::snprintf(line,sizeof(line),
+		"XR_SHADER phase=%s frame=%u key=0x%016llx compile_ms=%.3f",
+		startup ? "startup" : "runtime", unsigned(dwnd().getBuffersSwapCount()),
+		static_cast<unsigned long long>(key.getMux()), ms);
+	LOG(LOG_MINIMAL, "%s", line);
+	const char* path=std::getenv("RMG_XR_SHADER_LOG");
+	if (path && *path) {
+		if (auto* out=std::fopen(path,"a")) {
+			std::fprintf(out,"%s\n",line);
+			std::fclose(out);
+		}
+	}
+}
+
+void CombinerInfo::setCombine(u64 _mux, bool startup)
 {
 	const CombinerKey key(_mux);
 	if (m_pCurrent != nullptr && m_pCurrent->getKey() == key) {
@@ -299,7 +321,13 @@ void CombinerInfo::setCombine(u64 _mux )
 	if (iter != m_combiners.end()) {
 		m_pCurrent = iter->second;
 	} else {
+		// Startup key warm-up calls Combiner_Compile directly.
+		rmgxr::perf::Scope shaderMiss(startup ? rmgxr::perf::Bucket::ShaderStartup : rmgxr::perf::Bucket::ShaderMiss);
+		const auto start = rmgxr::perf::Clock::now();
 		m_pCurrent = Combiner_Compile(key);
+		const auto end = rmgxr::perf::Clock::now();
+		shaderMiss.Stop();
+		reportCompile(key,startup,std::chrono::duration<double,std::milli>(end-start).count());
 		m_pCurrent->update(true);
 		m_combiners[m_pCurrent->getKey()] = m_pCurrent;
 	}

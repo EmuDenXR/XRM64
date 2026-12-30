@@ -38,7 +38,11 @@ inline bool ClearTargetsIfNeeded()
     glClearDepth(1.0);
     glClearStencil(0);
 
-    for (std::uint32_t eye = 0; eye < 2; ++eye) {
+    // Both stereo layers have the same clear values and write masks.
+    if (const auto pair=LayeredClearTarget()) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,pair);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    } else for (std::uint32_t eye = 0; eye < 2; ++eye) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gEyeFramebuffers[gRenderBank][eye]);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     }

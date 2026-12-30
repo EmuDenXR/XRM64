@@ -7,6 +7,12 @@ using banjo_map::extra;
 struct WaterPlan:banjo_map::Plan {
  bool pending=false;std::array<double,3>camera{};unsigned sorts=0;
  float f(unsigned a)const{float v;unsigned u=w(a);std::memcpy(&v,&u,4);return v;}
+ // Called only after WalkWater validated this branch. Accept a single
+ // display list, optionally wrapped in one spatial bound, with no siblings.
+ bool PlainLeaf(unsigned p)const{
+  if(w(p)==13 && !w(p+4))p+=unsigned(h(p+20));
+  return w(p)==3 && !w(p+4);
+ }
  bool WalkWater(unsigned p,unsigned depth,std::vector<unsigned>&out){
   if(depth>32)return false;
   for(;;){
@@ -15,28 +21,38 @@ struct WaterPlan:banjo_map::Plan {
    const unsigned op=w(p),next=w(p+4);std::array<int,2>offs{};unsigned n=1;bool emit=true;
    if(op==3){int index=h(p+8);if(index<0||index>=742||leaves[index])return false;leaves.set(index);out.push_back(base+unsigned(index)*8);}
    else {
+    const auto start=out.size();bool uncertain=false;
     if(op==13)offs[0]=h(p+20);
     else if(op==1){
      if(h(p+32)!=0)return false; // Only stock two-branch ordering, never side selection.
      double dot=0,uncertainty=.01;
      for(unsigned i=0;i<3;++i){double a=f(p+8+4*i),v=double(f(p+20+4*i))-a;if(!std::isfinite(a)||!std::isfinite(v))return false;dot-=v*(a-camera[i]);uncertainty+=2*std::abs(v);}
-     if(!std::isfinite(dot)||std::abs(dot)<=uncertainty)return false;
+     if(!std::isfinite(dot))return false;
+     uncertain=std::abs(dot)<=uncertainty;
      offs={h(p+34),int(w(p+36))};if(dot<0)std::swap(offs[0],offs[1]);n=2;++sorts;
     }else if(op==15){
      if(byte(p+10)!=1||byte(p+11)!=1||byte(p+12)!=0)return false;
      const unsigned area=model+0xd020;if(byte(area)!=1)return false;bool inside=true;
-     for(unsigned i=0;i<3;++i){int lo=h(area+2+2*i),hi=h(area+8+2*i);if(lo>hi||std::abs(camera[i]-lo)<=2||std::abs(camera[i]-hi)<=2)return false;const int v=int(camera[i]);inside&=v>=lo&&v<=hi;}
+     if(!CameraBox(area+2,camera,inside,uncertain))return false;
      emit=!inside;offs[0]=h(p+8);
     }else if(op==8){
      double dist=0;for(unsigned i=0;i<3;++i){const double v=double(f(p+16+4*i))-camera[i];if(!std::isfinite(v))return false;dist+=v*v;}dist=std::sqrt(dist);
-     const double lo=f(p+12),hi=f(p+8);if(!std::isfinite(lo)||!std::isfinite(hi)||lo<0||lo>=hi||std::abs(dist-lo)<=2||std::abs(dist-hi)<=2)return false;
+     const double lo=f(p+12),hi=f(p+8);if(!std::isfinite(lo)||!std::isfinite(hi)||lo<0||lo>=hi)return false;
+     uncertain=std::abs(dist-lo)<=2||std::abs(dist-hi)<=2;
      emit=dist>lo&&dist<=hi;offs[0]=int(w(p+28));
     }else return false;
+    bool purePair=uncertain&&op==1&&offs[0]&&offs[1];
     for(unsigned i=0;i<n;++i)if(offs[i]){
      if(offs[i]<8||(offs[i]&3))return false;
      std::vector<unsigned>child;if(!WalkWater(p+unsigned(offs[i]),depth+1,child))return false;
-     if(emit)out.insert(out.end(),child.begin(),child.end());
+     if(purePair)purePair=child.size()==1&&PlainLeaf(p+unsigned(offs[i]));
+     if(uncertain||emit)out.insert(out.end(),child.begin(),child.end());
     }
+    // Spiral Mountain's garden fence crosses a sort plane at Y=62.5.
+    // A pure sort always draws both leaves. Use the plane sign unless
+    // the submitted pair already determines their order.
+    if(purePair&&(!witness[(out[start]-base)/8]||!witness[(out[start+1]-base)/8]))uncertain=false;
+    if(uncertain&&!KeepSubmitted(out,start))return false;
    }
    if(out.size()>32)return false;
    if(!next)return true;if(next<8||(next&3)||next>0x5e4||p+next>=model+0xd614)return false;p+=next;

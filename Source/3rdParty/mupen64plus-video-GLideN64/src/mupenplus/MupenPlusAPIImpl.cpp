@@ -3,6 +3,7 @@
 #include "../GLideN64.h"
 #include "../Config.h"
 #include "../TextureFilterHandler.h"
+#include "../RMGXRBanjoStaticMap.h"
 #include <DisplayWindow.h>
 
 #ifdef OS_WINDOWS
@@ -61,6 +62,7 @@ m64p_error PluginAPI::PluginStartup(m64p_dynlib_handle _CoreLibHandle, void* Con
 {
 	CoreDebugCallbackContext = Context;
 	CoreDebugCallback = DebugCallback;
+	rmgxr::banjo_map::readLiveMode = reinterpret_cast<int(*)()>(DLSYM(_CoreLibHandle, "RMGXR_LiveVisibility"));
 
 	ConfigGetSharedDataFilepath = (ptr_ConfigGetSharedDataFilepath)	DLSYM(_CoreLibHandle, "ConfigGetSharedDataFilepath");
 	ConfigGetUserConfigPath = (ptr_ConfigGetUserConfigPath)	DLSYM(_CoreLibHandle, "ConfigGetUserConfigPath");
@@ -131,6 +133,7 @@ m64p_error PluginAPI::PluginShutdown()
 	m_pRspThread = nullptr;
 #endif
 	// Release the texture filter before its static scratch buffers are destroyed.
+	rmgxr::banjo_map::readLiveMode=nullptr;
 	TFH.shutdown();
 	return M64ERR_SUCCESS;
 }

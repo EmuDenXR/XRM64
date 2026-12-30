@@ -365,7 +365,9 @@ f32 renderAndDrawTriangles(const SPVertex *_pVertices,
 		return 0.0f;
 
 	f32 maxY = 0.0f;
-    static const bool reuseScratch=[] {const char* p=std::getenv("RMG_XR_SW_SCRATCH_REUSE");return p&&p[0]=='1'&&p[1]=='\0';}();
+    // Keep short-lived clipping storage local to the render thread. A nested
+    // draw uses its own vectors. Large allocations are released by the lease.
+    static const bool reuseScratch=[] {const char* p=std::getenv("RMG_XR_SW_SCRATCH_REUSE");return !p || (p[0]=='1'&&p[1]=='\0');}();
     thread_local ::rmgxr::software_scratch::Pool<SPVertex,vertexclip> pool;
     ::rmgxr::software_scratch::Pool<SPVertex,vertexclip>::Lease scratch(pool,reuseScratch);
     auto& vResult=scratch.DrawVertices();

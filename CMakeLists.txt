@@ -13,6 +13,7 @@ option(USE_CCACHE       "Enables usage of ccache when ccache has been found" ON)
 option(NO_ASM           "Disables the usage of assembly in the mupen64plus-core" OFF)
 option(USE_ANGRYLION    "Enables building angrylion-rdp-plus which uses a non-GPL compliant license" OFF)
 option(RMG_XR           "Enables experimental RMG XR OpenXR support" ${WIN32})
+option(XRM64_DEV_INTERPOLATION "Expose experimental Banjo frame interpolation in development builds" OFF)
 
 project(RMG)
 set(XRM64_VERSION "" CACHE STRING "Override the product version for a release build")

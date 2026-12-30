@@ -1,4 +1,8 @@
 #include "convert.h"
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#include <cstdint>
+#endif
 
 const volatile unsigned char Five2Eight[32] =
 {
@@ -118,6 +122,26 @@ void UnswapCopyWrap(const u8 *src, u32 srcIdx, u8 *dest, u32 destIdx, u32 destMa
 		srcIdx += 5;
 	}
 
+#if defined(__SSE2__) || defined(_M_X64)
+	// Ordinary RDRAM -> TMEM loads have separate buffers and a contiguous
+	// destination. Keep the scalar path for overlap, wrap and partial words.
+	if (numBytes >= 16 && (destMask & (destMask + 1)) == 0 &&
+	    numBytes - 1 <= destMask - (destIdx & destMask)) {
+		const auto from = reinterpret_cast<std::uintptr_t>(src + srcIdx);
+		const auto to = reinterpret_cast<std::uintptr_t>(dest + (destIdx & destMask));
+		if ((from > to ? from - to : to - from) >= numBytes) {
+			while (numBytes >= 16) {
+				const auto v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(src + srcIdx));
+				const auto pairs = _mm_or_si128(_mm_slli_epi16(v, 8), _mm_srli_epi16(v, 8));
+				const auto words = _mm_shufflehi_epi16(_mm_shufflelo_epi16(pairs, 0xb1), 0xb1);
+				_mm_storeu_si128(reinterpret_cast<__m128i *>(dest + (destIdx & destMask)), words);
+				srcIdx += 16;
+				destIdx += 16;
+				numBytes -= 16;
+			}
+		}
+	}
+#endif
 	// copy dwords
 	int numDWords = numBytes >> 2;
 	while (numDWords--) {
@@ -142,6 +166,17 @@ void UnswapCopyWrap(const u8 *src, u32 srcIdx, u8 *dest, u32 destIdx, u32 destMa
 
 void DWordInterleaveWrap(u32 *src, u32 srcIdx, u32 srcMask, u32 numQWords)
 {
+#if defined(__SSE2__) || defined(_M_X64)
+	if ((srcMask & (srcMask + 1)) == 0 &&
+	    2ULL * numQWords <= 1ULL + srcMask - (srcIdx & srcMask)) {
+		while (numQWords >= 2) {
+			auto *p = reinterpret_cast<__m128i *>(src + (srcIdx & srcMask));
+			_mm_storeu_si128(p, _mm_shuffle_epi32(_mm_loadu_si128(p), 0xb1));
+			srcIdx += 4;
+			numQWords -= 2;
+		}
+	}
+#endif
 	u32 p0, idx0, idx1;
 	while (numQWords--)	{
 		idx0 = srcIdx++ & srcMask;

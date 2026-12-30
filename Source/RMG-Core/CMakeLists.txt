@@ -62,6 +62,10 @@ if (PORTABLE_INSTALL)
 endif(PORTABLE_INSTALL)
 
 add_library(RMG-Core SHARED ${RMG_CORE_SOURCES})
+if(XRM64_DEV_INTERPOLATION)
+    # The GUI and core must agree on both menu availability and launch policy.
+    target_compile_definitions(RMG-Core PUBLIC XRM64_DEV_INTERPOLATION=1)
+endif()
 
 if(UNIX)
     target_link_libraries(RMG-Core dl)

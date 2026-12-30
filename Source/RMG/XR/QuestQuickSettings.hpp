@@ -1,9 +1,14 @@
 #pragma once
 #include "QuestControllerMapping.hpp"
+#include "../../RMG-Core/VRFixes.hpp"
 #include "QuestResize.hpp"
 #include "../../3rdParty/mupen64plus-video-GLideN64/src/Graphics/OpenGLContext/RMGXRCameraModes.h"
 
 namespace XR::quest {
+struct PerformanceOptions {
+    int overlay=0, game=-2, culling=-1, interpolation=-2;
+    int scenes=-1; // Available only for the supported Banjo revisions.
+};
 struct QuickSettings {
     int mr=0;
     bool hideBackdrop=true;
@@ -15,6 +20,7 @@ struct QuickSettings {
     float parallax=1;
     int copies=0;
     bool hideSky=false;
+    PerformanceOptions performance{};
     bool Hidden()const{return mr==1?hideBackdrop:mr==0 && hideSky;}
 };
 
@@ -22,15 +28,34 @@ QuickSettings LiveQuickSettings();
 
 class QuickMenu {
 public:
-    enum Tab { MR, Display, World, HUD, BackdropTab, TabCount };
+    enum Tab { MR, Display, World, HUD, BackdropTab, Performance, TabCount };
     enum Row { MixedReality, Backdrop, Window, Depth, Camera, WorldSize, WorldX, WorldY, WorldZ,
                Hud, HudSize, HudX, HudY, HudDistance, Parallax, Copies, Background, Placement,
-               Width, Height, OffsetX, OffsetY, Distance, ResetBackdrop, SaveGame, Count };
-    static constexpr int start[]={MixedReality,Window,Camera,Hud,Parallax,SaveGame};
+               Width, Height, OffsetX, OffsetY, Distance, ResetBackdrop, Overlay, GameRate, Culling, Interpolation, Scenes, SaveGame, Count };
+    static constexpr int start[]={MixedReality,Window,Camera,Hud,Parallax,Overlay,SaveGame};
     Tab Page()const{return page;}
-    int Rows()const{return start[page+1]-start[page];}
-    int Index()const{return selected==SaveGame?Rows():int(selected)-start[page];}
-    Row Item(int index)const{return index==Rows()?SaveGame:Row(start[page]+index);}
+    bool Visible(Row row)const{
+        if(row==Interpolation)return RMGVRFixes::DeveloperInterpolation && preview.performance.interpolation!=-2;
+        if(row==Scenes)return preview.performance.scenes>=0;
+        return true;
+    }
+    // The list, selection and navigation must skip the same optional rows.
+    int Rows()const{
+        int count=0;
+        for(int i=start[page];i<start[page+1];++i)count+=Visible(Row(i));
+        return count;
+    }
+    int Index()const{
+        if(selected==SaveGame)return Rows();
+        int index=0;
+        for(int i=start[page];i<selected;++i)index+=Visible(Row(i));
+        return index;
+    }
+    Row Item(int index)const{
+        for(int i=start[page];i<start[page+1];++i)
+            if(Visible(Row(i)) && index--==0)return Row(i);
+        return SaveGame;
+    }
     bool Battle()const{return battle;}
     const ResizeSizes& Layout()const{return layout;}
     bool LayoutEdited()const{return layoutEdited;}
@@ -56,7 +81,37 @@ public:
     }
     bool Active()const{return active;}
     Row Selected()const{return selected;}
+    bool Editable(Row row)const{
+        const auto& p=preview.performance;
+        switch(row){
+        case Backdrop:return preview.mr!=2;
+        case GameRate:return p.game!=-2;
+        case Scenes:return p.scenes>=0 && (p.game==60 || p.game==-1);
+        case Culling:return p.culling>=0;
+        case Interpolation:return Visible(row);
+        default:return true;
+        }
+    }
     const QuickSettings& Preview()const{return preview;}
+    // The desktop may change a setting while this panel is open. Import
+    // untouched rows into both snapshots so Cancel retains those changes.
+    void SyncPerformance(const PerformanceOptions& live) {
+        if(!active || status==SaveState::Pending)return;
+        const auto sync=[&](int PerformanceOptions::*field) {
+            auto& before=entry.performance.*field;
+            auto& shown=preview.performance.*field;
+            if(shown==before && shown!=live.*field) {
+                before=shown=live.*field;
+                status=SaveState::Idle;
+            }
+        };
+        sync(&PerformanceOptions::overlay);
+        sync(&PerformanceOptions::game);
+        sync(&PerformanceOptions::culling);
+        sync(&PerformanceOptions::interpolation);
+        sync(&PerformanceOptions::scenes);
+        if(!Visible(selected))selected=Overlay;
+    }
 
     // The right trigger still belongs to the game outside scene editing.
     // A held trigger, button or stick must return to neutral before reuse.
@@ -103,7 +158,22 @@ public:
             layoutEdited=true;
         };
         auto& bg=layout.backgroundControls;
+        if(!Editable(selected))return Event::None;
+        auto& perf=preview.performance;
         switch(selected){
+        case Overlay: perf.overlay=(perf.overlay+dir+4)%4;break;
+        case Culling: perf.culling=(perf.culling+dir+3)%3;break;
+        case Scenes: perf.scenes=!perf.scenes;break;
+        case GameRate: {
+            constexpr int rates[]={0,-1,60};
+            const int index=perf.game==0?0:perf.game==-1?1:2;
+            perf.game=rates[(index+dir+3)%3];break;
+        }
+        case Interpolation: {
+            constexpr int rates[]={0,60,120,-1};
+            const int index=perf.interpolation==0?0:perf.interpolation==60?1:perf.interpolation==120?2:3;
+            perf.interpolation=rates[(index+dir+4)%4];break;
+        }
         case MixedReality: preview.mr=(preview.mr+dir+3)%3; break;
         case Backdrop:
             // A floating 2D screen shows the full source raster.

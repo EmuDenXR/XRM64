@@ -3,6 +3,7 @@
 #include <Graphics/ColorBufferReader.h>
 #include "opengl_CachedFunctions.h"
 #include <Graphics/Parameter.h>
+#include "RMGXRTooieReadback.h"
 
 namespace opengl {
 
@@ -29,6 +30,9 @@ namespace opengl {
 		GLuint m_PBO[_maxPBO];
 		void* m_PBOData[_maxPBO];
 		u32 m_curIndex;
+		bool m_bufferedColor = false;
+		GLsync m_pending = nullptr;
+		rmgxr::tooie_readback::Request m_lastRead;
 	};
 
 }

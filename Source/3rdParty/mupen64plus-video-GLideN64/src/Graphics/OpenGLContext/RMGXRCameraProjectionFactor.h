@@ -28,6 +28,16 @@ inline bool InverseCameraProjectionUncached(const float*m,Matrix&inverse,bool re
     Matrix projection{};projection[0]=float(fx);projection[5]=float(fy);projection[8]=float(-dot[0]*n);projection[9]=float(-dot[1]*n);projection[10]=float(a*n);projection[11]=float(-n);projection[14]=float(b);
     return InversePerspective(projection.data(),inverse);
 }
+// Emulation can switch rounding or denormal handling between draw calls.
+inline bool ArithmeticControls(unsigned& value){
+ const int rounding=std::fegetround();
+ if(rounding<0)return false;
+ value=unsigned(rounding);
+#if defined(__SSE__)
+ value|=(_mm_getcsr()&0xffc0U)<<16; // Exclude sticky exception flags.
+#endif
+ return true;
+}
 // Pure numerical memo: exact input bytes and the reflection permission form
 // the key together with the current floating-point controls. The core can
 // change rounding mode during emulation. No ROM, GL object or pose is cached.
@@ -39,11 +49,8 @@ class ProjectionFactorCache {
 public:
  template<class Solve>bool Get(const float*m,Matrix&out,bool reflected,Solve&&solve){
   if(!m)return false;
-  const int rounding=std::fegetround();if(rounding<0)return solve(m,out,reflected);
-  unsigned arithmetic=unsigned(rounding);
-#if defined(__SSE__)
-  arithmetic|=(_mm_getcsr()&0xffc0U)<<16; // Control bits, never sticky exception flags.
-#endif
+  unsigned arithmetic;
+  if(!ArithmeticControls(arithmetic))return solve(m,out,reflected);
   const auto matches=[&](const Entry&e){return e.valid&&e.arithmetic==arithmetic&&e.reflected==reflected&&std::memcmp(e.input.data(),m,sizeof(float)*16)==0;};
   if(matches(entries[last])){out=entries[last].output;return true;}
   for(unsigned i=0;i<entries.size();++i)if(i!=last&&matches(entries[i])){last=i;out=entries[i].output;return true;}

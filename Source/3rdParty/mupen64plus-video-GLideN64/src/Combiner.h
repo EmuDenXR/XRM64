@@ -125,7 +125,7 @@ public:
 	void init();
 	void destroy();
 	void update();
-	void setCombine(u64 _mux);
+	void setCombine(u64 _mux, bool startup = false);
 	void updateParameters();
 
 	void setDepthFogCombiner();

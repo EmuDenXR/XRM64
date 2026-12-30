@@ -64,15 +64,19 @@ cpu.append('planning_canvas')
 cpu.append('raster_dot_coverage')
 cpu.append('game_camera_zoom')
 cpu.append('frame_exchange')
+cpu.extend(['render_scratch', 'stereo_shader_keys'])
 cpu.append('dk64_isles')
 cpu.append('dk64_distance')
 cpu.append('dk64_camera_loop')
 cpu.append('dk64_photo_depth')
-cpu.extend(['bk_prop_margin','bk_display_load','tooie_task','banjo_budget'])
+cpu.append('audio_queue')
+cpu.extend(['banjo_draw','tracker_summary','tooie_audio','tooie_logo','tooie_puzzle'])
+cpu.append('texture_transfer')
+cpu.extend(['bk_prop_margin','bk_display_load','tooie_task','banjo_budget','bt_scenes','bt_demo','bt_dialogue','bt_geometry','bk_demo','bk_geometry'])
 cpu.extend(['dk64_motion','dk64_counter','dk64_patrol','dk64_encounter','dk64_caves','dk64_bats','dk64_vine_ranges'])
 cpu.extend([
     'clipped_menu', 'color_canvas_menu', 'early_depth_ui', 'exact_aux_readback',
-    'late_depth_image', 'late_ortho_panel', 'ordinary_raster_canvas', 'ortho_menu_model',
+    'blue_noise_readback', 'tooie_readback', 'late_depth_image', 'late_ortho_panel', 'ordinary_raster_canvas', 'ortho_menu_model',
     'pixel_panel_canvas', 'primitive_depth_routes', 'primitive_depth_sprite',
     'projected_scissor', 'quest_projection', 'raster_hud_canvas', 'raster_model_panel',
     'retained_menu', 'screen_image_ui', 'screen_sprite_stage', 'solid_gradient_banner',
@@ -81,6 +85,7 @@ cpu.extend([
     'viewport_hud', 'visited_board', 'yoshi_item_depth', 'async_cadence',
 ])
 gpu.extend(['native_depth_domain_gpu', 'visited_board_gpu'])
+gpu.append('motion_interpolation_gpu')
 if options.gpu:
     q = subprocess.run(['pkg-config', '--cflags', '--libs', 'Qt6OpenGL'],
                        env=env, capture_output=True, text=True, check=True)
@@ -185,6 +190,10 @@ def run_fixture(suffix):
                    *(['-std=c++20', '-I'+str(root/'Source/RMG-Core')] if suffix == 'callback_logging' else []),
                    str(h/(name+'.cpp')),
                    *(flags if suffix in gpu else []), '-UNDEBUG', '-o', str(exe)]
+        if suffix == 'blue_noise_readback':
+            command += ['-O2', str(plugin/'BufferCopy/BlueNoiseTexture.cpp')]
+        if suffix == 'texture_transfer':
+            command += ['-O2', str(plugin/'CRC32.cpp'), str(plugin/'convert.cpp')]
         if suffix == 'gca_input':
             command += ['-I'+str(root/'Source'), '-I'+str(h/'stubs/gca')]
         if suffix == 'rsp_task_compat':

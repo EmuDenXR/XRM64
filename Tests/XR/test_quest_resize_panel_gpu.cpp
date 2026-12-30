@@ -1,3 +1,6 @@
+// Exercise the opt-in row and warning painter. test_quest_resize covers
+// shipping navigation and the absence of this row with stale profiles.
+#define XRM64_DEV_INTERPOLATION 1
 #include <QGuiApplication>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
@@ -10,6 +13,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "../../Source/RMG/XR/QuestResize.hpp"
+#include "../../Source/RMG/XR/FrameMeter.hpp"
 #include "../../Source/RMG/XR/QuestQuickSettings.hpp"
 #include <cassert>
 #include <vector>
@@ -58,6 +62,8 @@ int main(int argc,char**argv){QGuiApplication app(argc,argv);QSurfaceFormat fmt;
  using E=M::Event;
  XR::quest::Controls c;c.active=true;
  XR::quest::QuickSettings initial{1,true,5,false,2.f,1,1};
+ initial.performance={3,-1,1,0,0};
+ mr.frameMeter.display={30,30,90,60,60,33,0,0};
  auto& menu=mr.quickMenu;
  const auto press=[&]{return menu.Step(c,true,initial,mr.directSizing,mr.paperBattle.active);};
  const auto release=[&]{c={};c.active=true;assert(press()==E::None);};
@@ -81,9 +87,9 @@ int main(int argc,char**argv){QGuiApplication app(argc,argv);QSurfaceFormat fmt;
  };
  const QColor accent(102,237,217);
  const QRect saveArea(445,114,311,38);
- const int tabX[]={88,214,310,389,493};
- const char* tabs[]={"mr","display","world","hud","background"};
- const int rows[]={2,2,5,5,10};
+ const int tabX[]={76,183,262,330,422,547};
+ const char* tabs[]={"mr","display","world","hud","background","performance"};
+ const int rows[]={2,2,5,5,10,5};
  static_assert(std::size(tabs)==M::TabCount&&std::size(rows)==M::TabCount);
  open(false);
  int visited=0;
@@ -106,6 +112,37 @@ int main(int argc,char**argv){QGuiApplication app(argc,argv);QSurfaceFormat fmt;
     assert((image.pixelColor(16,55+28*j)==accent)==(j==row-first));
    if(rows[tab]>4)assert(image.pixelColor(431,44+first*109/rows[tab])==accent);
    if(row==0)save(image,name);
+   if(menu.Selected()==M::GameRate)save(image,"quick-game-rate");
+   if(menu.Selected()==M::Interpolation){
+    const auto checkWarning=[](const QImage& view){
+     // Both lines of the warning must be visible before and after enabling.
+     for(int top:{62,86}){
+      int amber=0;
+      for(int y=top;y<top+23;++y)for(int x=451;x<758;++x){
+       const auto p=view.pixelColor(x,y);
+       if(p.red()>210 && p.green()>150 && p.blue()<145)++amber;
+      }
+      assert(amber>30);
+     }
+    };
+    assert(menu.Preview().performance.interpolation==0);
+    checkWarning(image);save(image,"quick-interpolation-off");
+    c.lx=1;assert(press()==E::Preview);release();
+    assert(menu.Preview().performance.interpolation==60);
+    const auto enabled=capture();
+    checkWarning(enabled);save(enabled,"quick-interpolation-on");
+    c.lx=-1;assert(press()==E::Preview);release();
+    assert(menu.Preview().performance.interpolation==0 && menu.Preview().performance.game==-1);
+   }
+   if(menu.Selected()==M::Scenes){
+    assert(menu.Preview().performance.scenes==0);
+    c.lx=1;assert(press()==E::Preview);release();
+    assert(menu.Preview().performance.scenes==1);
+    const auto changed=capture();
+    const QRect valueArea(171,42+28*(row-first),245,27);
+    assert(image.copy(valueArea)!=changed.copy(valueArea));
+    save(changed,"quick-banjo-scenes");
+   }
    if(menu.Selected()==M::Camera)save(image,"quick-panel");
    if(menu.Selected()==M::ResetBackdrop)save(image,"quick-reset");
    if(menu.Selected()==M::Parallax||menu.Selected()==M::Backdrop){
@@ -139,6 +176,22 @@ int main(int argc,char**argv){QGuiApplication app(argc,argv);QSurfaceFormat fmt;
  c.a=true;assert(press()==E::Save);menu.FinishSave(true);release();
  const auto savedBattle=capture();save(savedBattle,"save-battle");
  assert(savedBattle.copy(saveArea)!=saved.copy(saveArea));
+ bool reuse=false;
+ assert(!mr.PreparePerformancePanel(quad,2,3,true,reuse)); // Editor wins.
+ mr.quickMenu.Cancel();mr.questResize.Reset();
+ mr.frameMeter.display={30,30,90,60,60,33,0,0};
+ assert(!mr.PreparePerformancePanel(quad,2,0,true,reuse));
+ assert(!mr.PreparePerformancePanel(quad,mr.resizeMaxLayers,1,true,reuse));
+ for(int level=1;level<=3;++level){
+  const int before=acquires;
+  assert(mr.PreparePerformancePanel(quad,2,level,true,reuse)&&!reuse);
+  assert(quad.pose.position.y>0 && quad.space==mr.viewSpace);
+  assert(mr.PreparePerformancePanel(quad,2,level,false,reuse)&&reuse);
+  assert(acquires==before+1 && ownership==0);
+  gpu->glReadPixels(0,0,768,192,GL_RGBA,GL_UNSIGNED_BYTE,panel.bits());
+  save(panel.flipped(Qt::Vertical),"performance-"+QString::number(level));
+ }
+ mr.Enter();assert(mr.PrepareQuestResizePanel(quad,2)&&mr.uploadedLevel==0);
  assert(!mr.PrepareQuestResizePanel(quad,mr.resizeMaxLayers)&&!mr.quickMenu.Active()&&!mr.questResize.Target());
  assert(gpu->glGetError()==GL_NO_ERROR);std::cout<<"Quest sizing panel GPU PASS: actual production painter/upload, transparent premultiplied panel, head-space quad, acquire/wait/write/release per frame, GL unpack/texture state restored, focus/off/layer-limit/failed-wait guards, all tabs, sky, parallax and Save feedback. Mock XR runtime.\n";
 }

@@ -81,5 +81,21 @@ int main(){
     }
     assert(dk64_sleep_tick(ram,sizeof(ram),"wrong",1,0,0,0,unexpected,nullptr)==RMGXR_CULL_ROM_REFUSED);
     assert(dk64_sleep_tick(ram,sizeof(ram),RMGXR_DK64_US_MD5,1,0,0,0,unexpected,nullptr)==RMGXR_CULL_SIGNATURE_REFUSED);
+    // Only add capacity to the existing render lists. Validate the
+    // room, restore on load spikes, and leave authored distances intact.
+    scene();
+    AT(0x76a0a8)=33; AT(0x7f6c28)=2; AT(0x7f6c20)=2; AT(0x76a088)=1000;
+    for(unsigned i=0;i<23;++i)assert(meshes(DK64_ADAPTIVE)==6);
+    assert(meshes(DK64_ADAPTIVE)==8);
+    AT(0x76a088)=1850; assert(meshes(DK64_ADAPTIVE)==8);
+    AT(0x76a088)=2150; assert(meshes(DK64_ADAPTIVE)==6);
+    AT(0x76a088)=1000;
+    for(unsigned i=0;i<50;++i)assert(meshes(DK64_ADAPTIVE)==6);
+    assert(!meshes(DK64_OFF));
+    for(unsigned i=0;i<10;++i)assert(node(i)[7]>>16==(i==7?900u:600u));
+    assert(meshes(DK64_ENABLED)==8);
+    AT(0x51fff4)=0; assert(meshes(DK64_ENABLED)==6);
+    AT(0x51fff4)=24000; AT(0x7444ec)=1u<<24; assert(meshes(DK64_ENABLED)==6);
+    AT(0x7444ec)=0; AT(0x7f6c20)=6; assert(meshes(DK64_ENABLED)==6);
     puts("Isles mesh contention, loaded pickups, hub ownership, pressure and suspended draw guards passed.");
 }
