@@ -59,6 +59,7 @@ int main(int argc, char** argv)
     QEventLoop loop;
     QObject::connect(&progress, &QProgressDialog::canceled, reply, &QNetworkReply::abort);
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    progress.show();
     if (!reply->isFinished()) loop.exec();
     progress.hide();
     if (progress.wasCanceled()) return 0;

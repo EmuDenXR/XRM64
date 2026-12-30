@@ -50,8 +50,11 @@ void main(){
             if(changed<6u || any(greaterThan(high-low,vec2(size)*.5)))break;
             vec2 local=(vec2(gl_LocalInvocationID.xy)+.5)/vec2(16,8);
             p=ivec2(mix(low,high,local));
-            barrier(); // all bounds are snapshotted before atomic updates
         }
+        // Every lane must cross the same barrier before bounds can be
+        // updated. A barrier inside the final-grid branch can desynchronize
+        // later score reductions on llvmpipe.
+        barrier();
         vec3 ray=headRotation[eye]*vec3((vec2(p)+.5)*invSize,1.);
         vec2 uv=ray.xy/max(.001,ray.z);
         if(id<128u && ray.z>.001 &&
